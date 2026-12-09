@@ -16,6 +16,7 @@ import { PermissionLockpickGame } from './components/PermissionLockpickGame';
 import { ProcessZapperGame } from './components/ProcessZapperGame';
 import { PipeConductorGame } from './components/PipeConductorGame';
 import { RetroCliGame } from './components/RetroCliGame';
+import { KeyBindingsGame } from './components/KeyBindingsGame';
 import { BadgesModal } from './components/BadgesModal';
 import { RealtimeLeaderboard } from './components/RealtimeLeaderboard';
 import { KeyboardLesson } from './components/KeyboardLesson';
@@ -63,10 +64,11 @@ const DEFAULT_STUDENT: StudentProfile = {
   difficulty: 'beginner'
 };
 
-export type ArcadeGame = 'match' | 'falling' | 'duels' | 'maze' | 'lockpick' | 'zapper' | 'pipe' | 'retro';
+export type ArcadeGame = 'match' | 'falling' | 'duels' | 'maze' | 'lockpick' | 'zapper' | 'pipe' | 'retro' | 'keybindings';
 
 const ARCADE_GAMES: { id: ArcadeGame; name: string; icon: string }[] = [
   { id: 'match', name: 'Matcher', icon: '🧩' },
+  { id: 'keybindings', name: 'KeyBinds', icon: '⌨️' },
   { id: 'falling', name: 'Falling', icon: '🐧' },
   { id: 'duels', name: 'Duels', icon: '⚔️' },
   { id: 'maze', name: 'Maze', icon: '📁' },
@@ -474,6 +476,13 @@ export function App() {
 
             {arcadeGameTab === 'retro' && (
               <RetroCliGame
+                onEarnXp={(earned) => updateProgress(p => ({ ...p, xp: p.xp + earned }))}
+                onBackToMissions={() => setCurrentTab('learning')}
+              />
+            )}
+
+            {arcadeGameTab === 'keybindings' && (
+              <KeyBindingsGame
                 onEarnXp={(earned) => updateProgress(p => ({ ...p, xp: p.xp + earned }))}
                 onBackToMissions={() => setCurrentTab('learning')}
               />

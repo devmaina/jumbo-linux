@@ -7,6 +7,7 @@ export interface VFSState {
   history: string[];
   currentUser?: string;
   currentEmail?: string;
+  envVars?: Record<string, string>;
 }
 
 export function createInitialVFS(currentUser?: string, currentEmail?: string): VFSState {
@@ -434,17 +435,21 @@ alias ls='ls --color=auto'`,
     case 'printenv': {
       eventsTriggered.push('env');
       const studentName = nextState.currentUser || 'explorer';
+      const customLines = Object.entries(nextState.envVars || {}).map(([k, v]) => `${k}=${v}`);
       return {
         result: {
-          output: `SHELL=/bin/bash
-USER=${studentName}
-HOME=/home/${studentName}
-PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
-TERM=xterm-256color
-LANG=en_US.UTF-8
-PWD=${nextState.currentPath}
-EDITOR=nano
-OS=GNU/Linux`,
+          output: [
+            `SHELL=/bin/bash`,
+            `USER=${studentName}`,
+            `HOME=/home/${studentName}`,
+            `PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`,
+            `TERM=xterm-256color`,
+            `LANG=en_US.UTF-8`,
+            `PWD=${nextState.currentPath}`,
+            `EDITOR=nano`,
+            `OS=GNU/Linux`,
+            ...customLines
+          ].join('\n'),
           type: 'output',
           eventsTriggered
         },
@@ -1054,12 +1059,20 @@ DESCRIPTION
       if (text.includes('$SHELL') || text.includes('$USER') || text.includes('$HOME') || text.includes('$PATH')) {
         eventsTriggered.push('echo_env');
         if (text.includes('$SHELL')) eventsTriggered.push('echo_shell');
-        const sName = nextState.currentUser || 'explorer';
-        text = text
-          .replace(/\$SHELL/g, '/bin/bash')
-          .replace(/\$USER/g, sName)
-          .replace(/\$HOME/g, `/home/${sName}`)
-          .replace(/\$PATH/g, '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin');
+      }
+      const sName = nextState.currentUser || 'explorer';
+      text = text
+        .replace(/\$SHELL/g, '/bin/bash')
+        .replace(/\$USER/g, sName)
+        .replace(/\$HOME/g, `/home/${sName}`)
+        .replace(/\$PATH/g, '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin');
+      if (nextState.envVars) {
+        Object.entries(nextState.envVars).forEach(([k, v]) => {
+          if (text.includes(`$${k}`)) {
+            eventsTriggered.push('echo_env');
+            text = text.replace(new RegExp(`\\$${k}\\b`, 'g'), v);
+          }
+        });
       }
       return {
         result: { output: text.replace(/^["']|["']$/g, ''), type: 'output', eventsTriggered },
@@ -1649,6 +1662,114 @@ MiB Mem :   7840.2 total,   4210.5 free,   1920.8 used,   1708.9 buff/cache
       };
     }
 
+    case 'type': {
+      eventsTriggered.push('type');
+      const target = args[0] || 'echo';
+      const bashBuiltins = new Set([
+        'alias', 'bg', 'builtin', 'cd', 'command', 'declare', 'echo', 'enable',
+        'eval', 'exec', 'exit', 'export', 'false', 'fg', 'help', 'history',
+        'jobs', 'kill', 'local', 'printf', 'pwd', 'read', 'set', 'source',
+        'test', 'true', 'type', 'ulimit', 'umask', 'unalias', 'unset', 'wait'
+      ]);
+      if (bashBuiltins.has(target)) {
+        return {
+          result: { output: `${target} is a shell builtin`, type: 'output', eventsTriggered },
+          nextState
+        };
+      }
+      return {
+        result: { output: `${target} is /usr/bin/${target}`, type: 'output', eventsTriggered },
+        nextState
+      };
+    }
+
+    case 'printf': {
+      eventsTriggered.push('printf');
+      if (args.length === 0) {
+        return {
+          result: { output: 'printf: usage: printf format [arguments]', type: 'error', eventsTriggered },
+          nextState
+        };
+      }
+      const rawJoined = args.join(' ');
+      const tokens: string[] = [];
+      const tokenRegex = /"([^"]*)"|'([^']*)'|(\S+)/g;
+      let match: RegExpExecArray | null;
+      while ((match = tokenRegex.exec(rawJoined)) !== null) {
+        tokens.push(match[1] ?? match[2] ?? match[3]);
+      }
+      let fmt = tokens[0] || '';
+      const fmtArgs = tokens.slice(1);
+      let argIdx = 0;
+      fmt = fmt.replace(/%s/g, () => fmtArgs[argIdx++] ?? '').replace(/\\n/g, '\n').replace(/\\t/g, '\t');
+      return {
+        result: { output: fmt.replace(/\n$/, ''), type: 'output', eventsTriggered },
+        nextState
+      };
+    }
+
+    case 'export': {
+      eventsTriggered.push('export');
+      if (args.length === 0 || args[0] === '-p') {
+        const studentName = nextState.currentUser || 'explorer';
+        const vars = { SHELL: '/bin/bash', USER: studentName, ...(nextState.envVars || {}) };
+        const out = Object.entries(vars).map(([k, v]) => `declare -x ${k}="${v}"`).join('\n');
+        return {
+          result: { output: out, type: 'output', eventsTriggered },
+          nextState
+        };
+      }
+      const assignment = args.join(' ');
+      const eqIdx = assignment.indexOf('=');
+      if (eqIdx === -1) {
+        return {
+          result: { output: `declare -x ${assignment}`, type: 'output', eventsTriggered },
+          nextState
+        };
+      }
+      const key = assignment.slice(0, eqIdx).trim();
+      const val = assignment.slice(eqIdx + 1).trim().replace(/^["']|["']$/g, '');
+      nextState.envVars = { ...(nextState.envVars || {}), [key]: val };
+      return {
+        result: { output: `Exported ${key}="${val}"`, type: 'success', eventsTriggered },
+        nextState
+      };
+    }
+
+    case 'true': {
+      eventsTriggered.push('true');
+      return {
+        result: { output: '', type: 'output', eventsTriggered },
+        nextState
+      };
+    }
+
+    case 'false': {
+      eventsTriggered.push('false');
+      return {
+        result: { output: '', type: 'output', eventsTriggered },
+        nextState
+      };
+    }
+
+    case 'command': {
+      eventsTriggered.push('command');
+      if (args[0] === '-v' && args[1]) {
+        return {
+          result: { output: args[1], type: 'output', eventsTriggered },
+          nextState
+        };
+      }
+      const subCmd = args.join(' ');
+      if (subCmd) {
+        return executeCommand(subCmd, nextState);
+      }
+      return {
+        result: { output: '', type: 'output', eventsTriggered },
+        nextState
+      };
+    }
+
     default: {
       return {
         result: {
@@ -1935,12 +2056,12 @@ export function getNodeAtPath(root: VFSNode, path: string): VFSNode | null {
 }
 
 export const COMMON_COMMANDS = [
-  'alias', 'awk', 'bash', 'cat', 'cd', 'chafa', 'chmod', 'chown', 'clear', 'cowsay', 'cp', 
-  'curl', 'cut', 'date', 'df', 'echo', 'env', 'feh', 'figlet', 'find', 
+  'alias', 'awk', 'bash', 'cat', 'cd', 'chafa', 'chmod', 'chown', 'clear', 'command', 'cowsay', 'cp', 
+  'curl', 'cut', 'date', 'df', 'echo', 'env', 'export', 'false', 'feh', 'figlet', 'find', 
   'fortune', 'gcc', 'grep', 'gzip', 'head', 'help', 'history', 
-  'kill', 'ls', 'man', 'mkdir', 'mplayer', 'mpv', 'mv', 'nano', 'ps', 
+  'kill', 'ls', 'man', 'mkdir', 'mplayer', 'mpv', 'mv', 'nano', 'printf', 'ps', 
   'python', 'python3', 'pwd', 'rm', 'sed', 'sl', 'sort', 'ssh', 'tail', 
-  'tar', 'top', 'touch', 'tr', 'tree', 'uname', 'uniq', 'wc', 'wget', 'which', 'whoami', 'xargs'
+  'tar', 'top', 'touch', 'tr', 'tree', 'true', 'type', 'uname', 'uniq', 'wc', 'wget', 'which', 'whoami', 'xargs'
 ];
 
 export interface TabCompletionResult {

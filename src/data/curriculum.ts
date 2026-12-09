@@ -9,16 +9,16 @@ export const LEVELS: LevelInfo[] = [
     gradeBand: 'elementary',
     iconName: 'Zap',
     color: 'blue',
-    mascotTip: 'The terminal is a magic prompt! Ask who you are, make it speak, and see where commands live.',
-    story: 'Welcome to your first Linux terminal! Let us ask the system our explorer identity, make it echo greetings, check where commands are located, and clean our screen.',
+    mascotTip: 'The terminal is a magic prompt! Ask who you are, make it speak, and try pro key bindings: Ctrl+A (start), Ctrl+E (end), Ctrl+B/F (back/forward 1 char), Ctrl+H (backspace), Ctrl+D (delete char), Ctrl+J/Ctrl+M (Enter), and Ctrl+L (clear screen)!',
+    story: 'Welcome to your first Linux terminal! Ask the system your explorer identity, echo greetings, check command locations, and learn essential cursor & screen key bindings.',
     theory: [
-      '"whoami": Prints your active explorer username.',
-      '"echo hello": Makes the computer print words right to your screen.',
-      '"which bash": Locates where an executable command lives on the filesystem.',
-      '"clear": Wipes your screen clean and fresh.'
+      '"whoami", "echo hello", "which bash", "clear": Your first four terminal commands.',
+      'Cursor Keys: Ctrl+A (start of line), Ctrl+E (end of line), Ctrl+B (back 1 char), Ctrl+F (forward 1 char).',
+      'Delete & Run Keys: Ctrl+D (delete char under cursor / exit if empty), Ctrl+H (delete char before cursor), Ctrl+J & Ctrl+M (same as Enter), Ctrl+L (clear screen).',
+      'Tip: Type "shortcuts" anytime in the shell to inspect all 33 Bash key bindings!'
     ],
     type: 'typing_rescue',
-    suggestedPills: ['whoami', 'echo hello', 'which bash', 'clear'],
+    suggestedPills: ['whoami', 'echo hello', 'which bash', 'shortcuts', 'clear'],
     objectives: [
             {
         id: 'obj_1_1',
@@ -73,90 +73,92 @@ export const LEVELS: LevelInfo[] = [
   },
   {
     levelNumber: 2,
-    title: 'The View Finder: Media & Graphics',
-    subtitle: 'Viewing Images, Videos & Music with feh, chafa & mpv',
+    title: 'Native Bash Builtins: Type, Printf & Aliases',
+    subtitle: 'Built-In Shell Powers: type, printf, alias & echo',
     grade: '2nd - 3rd Grade',
     gradeBand: 'elementary',
-    iconName: 'Play',
+    iconName: 'Terminal',
     color: 'emerald',
-    mascotTip: 'Terminals can display art, photos, and play music! "feh" and "chafa" render graphics, while "mpv" streams media.',
-    story: 'Who said terminals are only black and white text? Let us view our mascot Tux in ASCII art using feh and chafa, and cue up a triumphant retro synth track with mpv!',
+    mascotTip: 'Bash has super-fast tools built right inside the shell itself! Use "type" to spot shell builtins, "printf" to format neat messages, and "alias" to create your own command shortcuts!',
+    story: 'No extra downloads needed! Explore native Bash builtins built straight into every Linux shell: inspect commands with type, format text with printf, and invent custom shortcuts with alias.',
     theory: [
-      '"feh media/tux.png": Opens an image viewer in the terminal.',
-      '"chafa media/tux.png": Renders full high-res ASCII/Unicode art of any picture.',
-      '"mpv media/anthem.mp3": Plays audio, sounds, or media streams directly from shell.'
+      '"type echo": Checks whether a command is a native shell builtin or a separate file.',
+      '"printf \\"Hello %s!\\\\n\\" Tux": Formats words and variables cleanly using the native printf builtin.',
+      '"alias ll=\\"ls -l\\"": Creates a custom shortcut nickname using the native alias builtin.',
+      'Key Bindings: Ctrl+K (cut to end), Ctrl+U (cut whole line), Ctrl+W (cut previous word), Ctrl+Y (paste last cut), Ctrl+T (swap last two chars), Ctrl+_ (undo).'
     ],
     type: 'file_ops',
-    suggestedPills: ['feh media/tux.png', 'chafa media/tux.png', 'mpv media/anthem.mp3'],
+    suggestedPills: ['type echo', 'printf "Hello %s!\\n" "Tux"', 'alias ll="ls -l"', 'type cd'],
     objectives: [
             {
         id: 'obj_2_1',
-        description: "View the Tux mascot picture: type \"feh media/tux.png\" and press Enter!",
-        targetCheck: 'feh',
-        commandToType: "feh media/tux.png",
-        instruction: "Open the Tux mascot picture",
-        why: "feh is a fast X11 image viewer used on Linux to inspect graphic assets and screenshots",
-        followUpDone: "Image inspected: Displayed Tux mascot graphic viewer!",
-        hint: "Type \"feh media/tux.png\" and press Enter!"
+        description: "Check if a command is a Bash builtin: type \"type echo\" and press Enter!",
+        targetCheck: 'type',
+        commandToType: "type echo",
+        instruction: "Inspect command with native builtin type",
+        why: "type tells you whether Bash runs a command natively inside the shell or loads an external program",
+        followUpDone: "Builtin detected: Confirmed echo is a native Bash shell builtin!",
+        hint: "Type \"type echo\" and press Enter!"
       },
             {
         id: 'obj_2_2',
-        description: "Render ASCII picture art: type \"chafa media/tux.png\" and press Enter!",
-        targetCheck: 'chafa',
-        commandToType: "chafa media/tux.png",
-        instruction: "Render ASCII picture art in console",
-        why: "chafa translates image pixels into Unicode character blocks for pure terminal display",
-        followUpDone: "Art rendered: Generated full Unicode ASCII art in the shell!",
-        hint: "Type \"chafa media/tux.png\" and press Enter!"
+        description: "Format text with printf: type \"printf \\\"Hello %s!\\\\n\\\" Tux\" and press Enter!",
+        targetCheck: 'printf',
+        commandToType: "printf \"Hello %s!\\n\" Tux",
+        instruction: "Format output using native printf builtin",
+        why: "printf is a portable Bash builtin for clean, predictable text formatting and newlines",
+        followUpDone: "Formatted output: Printed greeting cleanly with Bash printf!",
+        hint: "Type \"printf \\\"Hello %s!\\\\n\\\" Tux\" and press Enter!"
       },
             {
         id: 'obj_2_3',
-        description: "Play terminal audio: type \"mpv media/anthem.mp3\" and press Enter!",
-        targetCheck: 'mpv',
-        commandToType: "mpv media/anthem.mp3",
-        instruction: "Play terminal audio stream",
-        why: "mpv plays audio and video directly through Linux ALSA/PulseAudio/PipeWire drivers",
-        followUpDone: "Audio streamed: Successfully played audio through terminal sound system!",
-        hint: "Type \"mpv media/anthem.mp3\" and press Enter!"
+        description: "Create a shortcut nickname: type \"alias ll=\\\"ls -l\\\"\" and press Enter!",
+        targetCheck: 'alias',
+        commandToType: "alias ll=\"ls -l\"",
+        instruction: "Create a command shortcut with alias",
+        why: "alias lets you invent short nicknames for long commands directly inside Bash",
+        followUpDone: "Shortcut created: Registered alias ll for quick listings!",
+        hint: "Type \"alias ll=\\\"ls -l\\\"\" and press Enter!"
       },
             {
         id: 'obj_2_capstone',
-        description: "🎨 Capstone Project: Render the mascot Tux in terminal ASCII art with chafa media/tux.png!",
-        targetCheck: 'chafa',
-        commandToType: "chafa media/tux.png",
-        instruction: "Showcase mascot terminal artwork",
-        why: "Demonstrates graphics rendering capabilities in headless and terminal environments",
-        followUpDone: "Masterpiece complete: Tux mascot art is live in console!",
-        hint: "Type chafa media/tux.png to render the mascot artwork"
+        description: "🚀 Capstone Project: Verify another core builtin! Type type cd",
+        targetCheck: 'type',
+        commandToType: "type cd",
+        instruction: "Verify cd is a native shell builtin",
+        why: "cd must be a shell builtin so it changes your current terminal directory directly",
+        followUpDone: "Builtin verified: Confirmed cd runs natively inside your Bash shell!",
+        hint: "Type type cd and press Enter"
       }
     ],
     capstone: {
-      title: 'High-Resolution Mascot Terminal Art',
-      scenario: 'The observatory is celebrating discovery day. Showcase Tux the Linux Penguin in high-definition ASCII graphic art right inside your console.',
-      learningTakeaway: 'The terminal is not limited to plain text. Renderers like chafa convert bitmap images to Unicode blocks, feh triggers graphic viewers, and mpv handles real-time audio playback.',
-      command: 'chafa media/tux.png',
-      targetCheck: 'chafa',
+      title: 'Native Shell Builtin Detective',
+      scenario: 'Mission Control wants lightweight, zero-dependency commands. Identify native Bash builtins, format a status message with printf, and register a custom shortcut with alias.',
+      learningTakeaway: 'Builtins like type, printf, alias, and cd live directly inside Bash itself — they run instantly with zero external packages on every Linux computer.',
+      command: 'type cd',
+      targetCheck: 'type',
       bonusXp: 75
     },
     xpReward: 140
   },
   {
     levelNumber: 3,
-    title: 'Fun Shell Creatures & Trees',
-    subtitle: 'The Non-Native Gang: tree, cowsay & fortune',
+    title: 'Folder Trees & Shell Variables',
+    subtitle: 'Mapping Folders & Variables: tree, export, echo & help',
     grade: '3rd - 4th Grade',
     gradeBand: 'elementary',
     iconName: 'Trees',
     color: 'purple',
-    mascotTip: 'Linux has a rich culture of quirky commands like cowsay and fortune that teach formatting and directory visualization!',
-    story: 'Explore legendary open-source utilities! Use tree to see folder branches, make cowsay speak wise words, and print daily fortunes.',
+    mascotTip: 'Use "tree" to map every folder branch at a glance, store values in shell memory with "export", read them with "echo", and master history shortcuts: Ctrl+P, Ctrl+N, Ctrl+R, Ctrl+S, Ctrl+G, Alt+? and Alt+.',
+    story: 'Map out your folder forest with tree and store custom data right inside Bash using the native export builtin and built-in help documentation.',
     theory: [
-      '"tree": Visualizes all folders and nested files in a branching tree diagram.',
-      '"cowsay message": Draws a talking cow with a custom speech bubble.',
-      '"fortune": Quotes random wisdom, kid-friendly jokes, and fun facts.'
+      '"tree": Visualizes all folders and nested files in a clean branching tree diagram.',
+      '"export HERO=Tux": Saves a variable into your Bash session using the native export builtin.',
+      '"echo $HERO": Prints the value stored inside your shell variable.',
+      'History & Completion Keys: Ctrl+P (prev), Ctrl+N (next), Ctrl+R (reverse search), Ctrl+S (forward search), Ctrl+G (cancel), Alt+. (last arg), Alt+? (completions).'
     ],
     type: 'faq_intro',
-    suggestedPills: ['tree', 'cowsay Linux is awesome', 'fortune'],
+    suggestedPills: ['tree', 'export HERO=Tux', 'echo $HERO', 'help cd'],
     objectives: [
             {
         id: 'obj_3_1',
@@ -170,41 +172,41 @@ export const LEVELS: LevelInfo[] = [
       },
             {
         id: 'obj_3_2',
-        description: "Make the cow speak: type \"cowsay Linux is awesome\" and press Enter!",
-        targetCheck: 'cowsay',
-        commandToType: "cowsay Linux is awesome",
-        instruction: "Make the Linux cow speak a message",
-        why: "cowsay demonstrates text formatting, ASCII art, and command-line argument processing",
-        followUpDone: "Speech generated: Tux & the cow delivered your announcement!",
-        hint: "Type \"cowsay Linux is awesome\" and press Enter!"
+        description: "Save a shell variable: type \"export HERO=Tux\" and press Enter!",
+        targetCheck: 'export',
+        commandToType: "export HERO=Tux",
+        instruction: "Store a shell variable with export",
+        why: "export is a native Bash builtin that saves variables for your shell and child commands",
+        followUpDone: "Variable saved: Stored HERO=Tux in your active Bash environment!",
+        hint: "Type \"export HERO=Tux\" and press Enter!"
       },
             {
         id: 'obj_3_3',
-        description: "Get a wisdom quote: type \"fortune\" and press Enter!",
-        targetCheck: 'fortune',
-        commandToType: "fortune",
-        instruction: "Read a wisdom quote or joke",
-        why: "fortune queries the Linux cookie database, a classic Unix tradition since 1979",
-        followUpDone: "Wisdom retrieved: Loaded fresh inspiration from the Unix fortune database!",
-        hint: "Type \"fortune\" and press Enter!"
+        description: "Print your saved variable: type \"echo $HERO\" and press Enter!",
+        targetCheck: 'echo',
+        commandToType: "echo $HERO",
+        instruction: "Read back your exported variable",
+        why: "Prefixing a variable name with $ tells Bash to substitute its stored value",
+        followUpDone: "Variable printed: Bash substituted $HERO cleanly!",
+        hint: "Type \"echo $HERO\" and press Enter!"
       },
             {
         id: 'obj_3_capstone',
-        description: "🐮 Capstone Project: Make the Linux cow cheer! Type cowsay \"Linux is superpower!\"",
-        targetCheck: 'cowsay',
-        commandToType: "cowsay \"Linux is superpower!\"",
-        instruction: "Broadcast the Linux superpower motto",
-        why: "Practices passing multi-word quoted string arguments into command line utilities",
-        followUpDone: "Cheer broadcasted: Mascot celebration speech rendered!",
-        hint: "Type cowsay \"Linux is superpower!\" and press Enter"
+        description: "🌳 Capstone Project: Inspect the home directory tree! Type tree /home/jumbo",
+        targetCheck: 'tree',
+        commandToType: "tree /home/jumbo",
+        instruction: "Map the full explorer home directory tree",
+        why: "Combining tree with explicit paths lets you inspect any folder branch from anywhere",
+        followUpDone: "Forest mapped: Full explorer directory tree rendered!",
+        hint: "Type tree /home/jumbo and press Enter"
       }
     ],
     capstone: {
-      title: 'The Wise Talking Penguin & Forest Tree',
-      scenario: 'Cadets are entering the laboratory. Combine creature speech bubbles with directory tree inspection to create an interactive welcome station.',
-      learningTakeaway: 'Linux modular utilities can be composed creatively: tree models hierarchical directory graphs, while text formatters like cowsay and fortune deliver dynamic user notices.',
-      command: 'cowsay "Linux is superpower!"',
-      targetCheck: 'cowsay',
+      title: 'Directory Cartographer & Environment Variables',
+      scenario: 'Map your entire explorer home folder with tree and configure a custom HERO environment variable in Bash.',
+      learningTakeaway: 'Crucial tools like tree map directory hierarchies, while native Bash builtins like export and echo manage environment state across commands.',
+      command: 'tree /home/jumbo',
+      targetCheck: 'tree',
       bonusXp: 80
     },
     xpReward: 160
@@ -217,13 +219,12 @@ export const LEVELS: LevelInfo[] = [
     gradeBand: 'middle',
     iconName: 'Compass',
     color: 'blue',
-    mascotTip: 'In Linux, every single file and folder branches out from the root "/"! Use "pwd" to see your coordinates, "ls -la" to see all files (including hidden dotfiles), and "cd" to travel.',
-    story: 'Welcome to core Linux navigation! Before an engineer can create blueprints or automate systems, they must master the universal commands of the Unix terminal: knowing where you are with pwd, revealing hidden system files with ls -la, traversing directories with cd, and inspecting the OS distribution.',
+    mascotTip: 'Every Linux folder branches from root "/"! Speed through paths with Alt Word Key Bindings: Alt+B (back 1 word), Alt+F (forward 1 word), Alt+D (delete word after cursor), Alt+Backspace (delete previous word), Alt+T (swap last 2 words), Alt+U (uppercase word), Alt+L (lowercase word), and Alt+C (capitalize word)!',
+    story: 'Welcome to core Linux navigation! Master pwd, ls -la, cd, and cat /etc/os-release alongside Alt word-jumping and word-casing key bindings.',
     theory: [
-      '"pwd": Prints your exact Working Directory so you always know your location.',
-      '"ls -la": Lists all directory entries with full details, including hidden dotfiles like .bashrc and file permissions.',
-      '"cd /": Switches your active working context to the root directory where the Linux hierarchy begins.',
-      '"cat /etc/os-release": Displays the official Linux distribution name, kernel edition, and OS details.'
+      '"pwd", "ls -la", "cd /", "cat /etc/os-release": Check your location, list hidden dotfiles, travel to root, and inspect the OS.',
+      'Word Navigation & Deletion: Alt+B (move back 1 word), Alt+F (move forward 1 word), Alt+D (delete word after cursor), Alt+Backspace (delete previous word), Alt+T (swap last two words).',
+      'Word Case Magic: Alt+U (uppercase word), Alt+L (lowercase word), Alt+C (capitalize word).'
     ],
     type: 'terminal_nav',
     suggestedPills: ['pwd', 'ls -la', 'cd /', 'cd ~', 'cat /etc/os-release'],
@@ -287,16 +288,15 @@ export const LEVELS: LevelInfo[] = [
     gradeBand: 'middle',
     iconName: 'Sparkles',
     color: 'amber',
-    mascotTip: 'Power users never re-type long commands! Use the Tab key for auto-completion, Up Arrow for command history, echo $SHELL for environment variables, and built-in help flags!',
-    story: 'Welcome to shell ergonomics! Discover the hidden super-powers built directly into the Bash shell: review your execution history, inspect shell environment variables like $SHELL and $USER, and consult help manuals with help or --help.',
+    mascotTip: 'Power users master all 33 Bash Readline key bindings! Try two-key chords: Ctrl+X then Ctrl+U (Undo), Ctrl+X then Ctrl+E (Edit command in editor), and Ctrl+X then Ctrl+V (Show bash version) — plus type "shortcuts" in the terminal or play KeyBinds in Arcade!',
+    story: 'Welcome to shell ergonomics! Combine history, environment variables, and help manuals with all 33 Bash key bindings — including cursor movement, cut/paste, word editing, history search, and Ctrl+X two-key chords.',
     theory: [
-      '"history": Displays previous commands executed in your current session.',
-      '"echo $SHELL": Evaluates the shell environment variable, showing your active shell program (e.g. /bin/bash).',
-      '"ls --help": Reads the built-in manual explaining command flags, options, and syntax.',
-      '"uname -a": Prints the Linux kernel version, system hostname, and CPU architecture.'
+      '"history", "echo $SHELL", "help", "uname -a": Inspect past commands, active shell, docs, and kernel architecture.',
+      'Two-Key Chords: Ctrl+X, Ctrl+U (Undo), Ctrl+X, Ctrl+E (Edit command in editor), Ctrl+X, Ctrl+V (Show bash version).',
+      'Essential Combos: Ctrl+A/E/B/F (cursor), Ctrl+D/H/K/U/W/Y/T/_ (edit/cut/paste/undo), Ctrl+J/M/L/P/N/R/S/G (run/clear/history), Alt+B/F/D/T/U/L/C/Backspace/./? (words & completions).'
     ],
     type: 'faq_intro',
-    suggestedPills: ['history', 'echo $SHELL', 'echo $USER', 'ls --help', 'uname -a'],
+    suggestedPills: ['history', 'echo $SHELL', 'shortcuts', 'ls --help', 'uname -a'],
     objectives: [
             {
         id: 'obj_5_1',
@@ -342,7 +342,7 @@ export const LEVELS: LevelInfo[] = [
     capstone: {
       title: 'Shell Productivity & Kernel Architecture Audit',
       scenario: 'Audit your shell workspace: inspect your execution history to track past operations, query environment variables, review syntax documentation, and print the active Linux kernel architecture.',
-      learningTakeaway: 'Bash key bindings (Tab auto-complete, Ctrl+C interrupt) and environment variables ($SHELL, $USER, $HOME) are standard across every Linux distribution. They allow engineers to automate workflows and diagnose system states rapidly.',
+      learningTakeaway: 'All 33 Bash Readline key bindings (Ctrl+A/E/B/F, Ctrl+D/H/K/U/W/Y/T/_, Ctrl+J/M/L/P/N/R/S/G, Ctrl+X chords U/E/V, and Alt+B/F/D/T/U/L/C/Backspace/./?) alongside environment variables ($SHELL, $USER, $HOME) work across Linux distributions to supercharge terminal speed.',
       command: 'uname -a',
       targetCheck: 'uname',
       bonusXp: 100
@@ -851,16 +851,16 @@ export const BADGES: Badge[] = [
   },
   {
     id: 'badge_l2',
-    title: 'Terminal Cinema',
-    description: 'Completed Level 2: Viewed images and ASCII art with feh & chafa!',
-    icon: 'Play',
+    title: 'Builtin Detective',
+    description: 'Completed Level 2: Mastered native Bash builtins type, printf & alias!',
+    icon: 'Terminal',
     color: '#0F9D58',
     levelRequired: 2
   },
   {
     id: 'badge_l3',
-    title: 'Forest & Cow Whisperer',
-    description: 'Completed Level 3: Unlocked tree, cowsay & fortune!',
+    title: 'Tree & Variable Ranger',
+    description: 'Completed Level 3: Mastered tree, export & Bash variables!',
     icon: 'Trees',
     color: '#AB47BC',
     levelRequired: 3

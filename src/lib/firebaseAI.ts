@@ -44,15 +44,18 @@ interface ResolvedEnvConfig extends FirebaseOptions {
 
 function resolveEnvFirebaseConfig(): ResolvedEnvConfig {
   const env = import.meta.env;
+  const usingEnvProject = Boolean(
+    env.VITE_FIREBASE_PROJECT_ID && env.VITE_FIREBASE_PROJECT_ID !== firebaseAppletConfig.projectId
+  );
   return {
-    apiKey: env.VITE_FIREBASE_API_KEY || firebaseAppletConfig.apiKey || '',
-    authDomain: env.VITE_FIREBASE_AUTH_DOMAIN || firebaseAppletConfig.authDomain || '',
+    apiKey: env.VITE_FIREBASE_API_KEY || (usingEnvProject ? '' : firebaseAppletConfig.apiKey) || '',
+    authDomain: env.VITE_FIREBASE_AUTH_DOMAIN || (usingEnvProject ? '' : firebaseAppletConfig.authDomain) || '',
     projectId: env.VITE_FIREBASE_PROJECT_ID || firebaseAppletConfig.projectId || '',
-    storageBucket: env.VITE_FIREBASE_STORAGE_BUCKET || firebaseAppletConfig.storageBucket || '',
-    messagingSenderId: env.VITE_FIREBASE_MESSAGING_SENDER_ID || firebaseAppletConfig.messagingSenderId || '',
-    appId: env.VITE_FIREBASE_APP_ID || firebaseAppletConfig.appId || '',
-    measurementId: env.VITE_FIREBASE_MEASUREMENT_ID || firebaseAppletConfig.measurementId || '',
-    recaptchaSiteKey: env.VITE_FIREBASE_RECAPTCHA_SITE_KEY || firebaseAppletConfig.recaptchaSiteKey || '',
+    storageBucket: env.VITE_FIREBASE_STORAGE_BUCKET || (usingEnvProject ? '' : firebaseAppletConfig.storageBucket) || '',
+    messagingSenderId: env.VITE_FIREBASE_MESSAGING_SENDER_ID || (usingEnvProject ? '' : firebaseAppletConfig.messagingSenderId) || '',
+    appId: env.VITE_FIREBASE_APP_ID || (usingEnvProject ? '' : firebaseAppletConfig.appId) || '',
+    measurementId: env.VITE_FIREBASE_MEASUREMENT_ID || (usingEnvProject ? '' : firebaseAppletConfig.measurementId) || '',
+    recaptchaSiteKey: env.VITE_FIREBASE_RECAPTCHA_SITE_KEY || (usingEnvProject ? '' : firebaseAppletConfig.recaptchaSiteKey) || '',
   };
 }
 

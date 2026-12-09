@@ -3,6 +3,8 @@ import { motion, AnimatePresence } from 'motion/react';
 import { Keyboard, Sparkles, CheckCircle2, ArrowRight, RotateCcw, Award, Lightbulb, Zap } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import { TuxSvg, JumboSvg } from './Mascot';
+import { BASH_KEY_BINDINGS, KEY_BINDING_CATEGORIES, KeyBindingCategory, BashKeyBinding } from '../data/keyBindings';
+import { soundEffects } from '../utils/sound';
 
 interface KeyboardLessonProps {
   onCompleteLesson: (xp: number) => void;
@@ -91,6 +93,12 @@ export const KeyboardLesson: React.FC<KeyboardLessonProps> = ({
   onGoToMissions,
   onGoBackToHub
 }) => {
+  const [lessonMode, setLessonMode] = useState<'magic5' | 'bash33'>('magic5');
+  const [selectedCategory, setSelectedCategory] = useState<'all' | KeyBindingCategory>('all');
+  const [selectedBinding, setSelectedBinding] = useState<BashKeyBinding>(BASH_KEY_BINDINGS[0]);
+  const [previewApplied, setPreviewApplied] = useState<boolean>(false);
+  const [practicedBindings, setPracticedBindings] = useState<string[]>([]);
+
   const [currentStepIdx, setCurrentStepIdx] = useState(0);
   const [completedSteps, setCompletedSteps] = useState<number[]>([]);
   const [lastKeyPressed, setLastKeyPressed] = useState<string | null>(null);
@@ -206,13 +214,15 @@ export const KeyboardLesson: React.FC<KeyboardLessonProps> = ({
         <div className="space-y-1">
           <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white text-black border-2 border-black text-xs font-black uppercase tracking-wider shadow-[2px_2px_0px_0px_#000]">
             <Keyboard className="w-3.5 h-3.5 text-[#4285F4]" />
-            TASK 0
+            {lessonMode === 'magic5' ? 'TASK 0' : 'EARLY SUPERPOWERS'}
           </div>
           <h2 className="text-2xl sm:text-3xl font-black font-['Fredoka',sans-serif] uppercase tracking-tight leading-none">
-            5 MAGIC KEYS
+            {lessonMode === 'magic5' ? '5 MAGIC KEYS' : '33 BASH KEY BINDINGS'}
           </h2>
           <p className="text-xs sm:text-sm font-bold text-slate-800">
-            Meet the 5 magic keys you need for your computer!
+            {lessonMode === 'magic5'
+              ? 'Meet the 5 magic keys you need for your computer!'
+              : 'Tap any shortcut below to watch how Bash moves, cuts, pastes & edits fast!'}
           </p>
         </div>
 
@@ -221,6 +231,147 @@ export const KeyboardLesson: React.FC<KeyboardLessonProps> = ({
           <JumboSvg size={48} mood="happy" />
         </div>
       </div>
+
+      {/* Mode Switcher: 5 Magic Keys vs All 33 Bash Shortcuts */}
+      <div className="flex items-center gap-2 bg-white p-1.5 rounded-2xl border-3 border-black shadow-[3px_3px_0px_0px_#000]">
+        <button
+          type="button"
+          onClick={() => setLessonMode('magic5')}
+          className={`flex-1 py-2 px-3 rounded-xl font-black text-xs sm:text-sm uppercase tracking-wider transition-all cursor-pointer ${
+            lessonMode === 'magic5'
+              ? 'bg-[#4285F4] text-white border-2 border-black shadow-[2px_2px_0px_0px_#000]'
+              : 'text-slate-700 hover:bg-slate-100'
+          }`}
+        >
+          ✨ 5 Magic Keys ({completedSteps.length}/5)
+        </button>
+        <button
+          type="button"
+          onClick={() => setLessonMode('bash33')}
+          className={`flex-1 py-2 px-3 rounded-xl font-black text-xs sm:text-sm uppercase tracking-wider transition-all cursor-pointer ${
+            lessonMode === 'bash33'
+              ? 'bg-slate-900 text-amber-300 border-2 border-black shadow-[2px_2px_0px_0px_#000]'
+              : 'text-slate-700 hover:bg-slate-100'
+          }`}
+        >
+          ⌨️ All 33 Bash Shortcuts ({practicedBindings.length}/33)
+        </button>
+      </div>
+
+      {lessonMode === 'bash33' ? (
+        <div className="bg-white rounded-3xl border-4 border-black p-4 sm:p-6 shadow-[8px_8px_0px_0px_#000] space-y-4">
+          {/* Interactive Simulator Stage for Selected Binding */}
+          <div className="bg-slate-950 text-white rounded-2xl border-3 border-black p-4 space-y-3 font-mono">
+            <div className="flex items-center justify-between gap-2 flex-wrap border-b border-slate-800 pb-2">
+              <div className="flex items-center gap-2">
+                <kbd className="px-2.5 py-1 rounded-lg bg-[#FBBC05] text-black font-black text-xs sm:text-sm">
+                  {selectedBinding.shortcut}
+                </kbd>
+                <span className="text-xs sm:text-sm font-bold text-slate-100 font-['Nunito',sans-serif]">
+                  {selectedBinding.description}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setPreviewApplied(prev => !prev);
+                  soundEffects.playTabCompletion();
+                  if (!practicedBindings.includes(selectedBinding.id)) {
+                    setPracticedBindings(prev => [...prev, selectedBinding.id]);
+                  }
+                }}
+                className="px-3 py-1.5 rounded-xl bg-[#34A853] hover:bg-emerald-500 text-white font-['Nunito',sans-serif] font-black text-xs uppercase tracking-wider cursor-pointer"
+              >
+                {previewApplied ? '↺ Reset Preview' : `▶ Simulate ${selectedBinding.shortcut}`}
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs sm:text-sm">
+              <div className={`p-3 rounded-xl border ${!previewApplied ? 'bg-slate-900 border-amber-400/70' : 'bg-slate-900/50 border-slate-800'}`}>
+                <div className="text-[10px] uppercase tracking-wider text-slate-400 mb-1">Before</div>
+                <div className="text-amber-300 font-bold break-all">{selectedBinding.beforePreview}</div>
+              </div>
+              <div className={`p-3 rounded-xl border ${previewApplied ? 'bg-emerald-950/60 border-emerald-400' : 'bg-slate-900/50 border-slate-800'}`}>
+                <div className="text-[10px] uppercase tracking-wider text-slate-400 mb-1">After {selectedBinding.shortcut}</div>
+                <div className="text-emerald-300 font-bold break-all">{selectedBinding.afterPreview}</div>
+              </div>
+            </div>
+
+            <div className="text-xs text-slate-300 font-['Nunito',sans-serif] flex items-start gap-2 bg-slate-900/80 p-2.5 rounded-xl border border-slate-800">
+              <span>💡</span>
+              <div>
+                <span className="font-bold text-white">{selectedBinding.kidTip}</span>
+                {selectedBinding.browserNote && (
+                  <p className="text-[11px] text-amber-300 mt-1">{selectedBinding.browserNote}</p>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* Category Filters */}
+          <div className="flex items-center gap-1.5 flex-wrap">
+            {KEY_BINDING_CATEGORIES.map((cat) => (
+              <button
+                key={cat.id}
+                type="button"
+                onClick={() => setSelectedCategory(cat.id)}
+                className={`px-3 py-1.5 rounded-xl border-2 border-black text-xs font-black uppercase cursor-pointer transition-all ${
+                  selectedCategory === cat.id
+                    ? 'bg-[#4285F4] text-white shadow-[2px_2px_0px_0px_#000]'
+                    : 'bg-slate-100 text-slate-800 hover:bg-slate-200'
+                }`}
+              >
+                {cat.label}
+              </button>
+            ))}
+          </div>
+
+          {/* Grid of All 33 Shortcuts */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2.5 max-h-[420px] overflow-y-auto pr-1">
+            {BASH_KEY_BINDINGS.filter(b => selectedCategory === 'all' || b.category === selectedCategory).map((kb) => {
+              const isSelected = selectedBinding.id === kb.id;
+              const isPracticed = practicedBindings.includes(kb.id);
+              return (
+                <button
+                  key={kb.id}
+                  type="button"
+                  onClick={() => {
+                    setSelectedBinding(kb);
+                    setPreviewApplied(true);
+                    soundEffects.playTabCompletion();
+                    if (!practicedBindings.includes(kb.id)) {
+                      const next = [...practicedBindings, kb.id];
+                      setPracticedBindings(next);
+                      if (next.length === 10 || next.length === 33) {
+                        onCompleteLesson(next.length === 33 ? 100 : 40);
+                        confetti({ particleCount: 70, spread: 70, origin: { y: 0.6 } });
+                      }
+                    }
+                  }}
+                  className={`p-3 rounded-2xl border-2 border-black text-left transition-all cursor-pointer flex flex-col justify-between gap-1.5 ${
+                    isSelected
+                      ? 'bg-amber-100 ring-2 ring-[#4285F4] shadow-[3px_3px_0px_0px_#000]'
+                      : isPracticed
+                      ? 'bg-emerald-50 hover:bg-emerald-100'
+                      : 'bg-white hover:bg-slate-50 shadow-[2px_2px_0px_0px_#000]'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <kbd className="px-2 py-0.5 rounded-md bg-slate-900 text-amber-300 font-mono text-xs font-black">
+                      {kb.shortcut}
+                    </kbd>
+                    {isPracticed && <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />}
+                  </div>
+                  <div className="text-xs font-extrabold text-slate-900 leading-snug">
+                    {kb.description}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      ) : (
+        <>
 
       {/* Step Progress Tracker Bar */}
       <div className="flex items-center justify-between gap-1.5 bg-white p-2 sm:p-3 rounded-2xl border-3 border-black shadow-[3px_3px_0px_0px_#000]">
@@ -404,6 +555,8 @@ export const KeyboardLesson: React.FC<KeyboardLessonProps> = ({
           )}
         </div>
       </div>
+        </>
+      )}
     </div>
   );
 };

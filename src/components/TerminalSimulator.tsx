@@ -5,6 +5,7 @@ import { VFSState, executeCommand, computeTabCompletion } from '../utils/vfs';
 import { isSoundEnabled, toggleSound, playTabCompletionSound } from '../utils/sound';
 import { askTuxHybridAI } from '../lib/firebaseAI';
 import { AIInferenceBadge } from './AIInferenceBadge';
+import { BASH_KEY_BINDINGS, KEY_BINDING_CATEGORIES } from '../data/keyBindings';
 
 export interface CommandExecutionDetails {
   clickedTerminal: boolean;
@@ -40,14 +41,14 @@ const CURATED_OBJECTIVE_PLACEHOLDERS: Record<string, string> = {
   obj_1_1: 'Type "whoami" to show your username',
   obj_1_2: 'Type "echo hello" to speak to screen',
   obj_1_3: 'Type "which bash" to find command path',
-  // Level 2: Media & Graphics
-  obj_2_1: 'Type "feh media/tux.png" to view picture',
-  obj_2_2: 'Type "chafa media/tux.png" to render ASCII art',
-  obj_2_3: 'Type "mpv media/anthem.mp3" to play audio',
-  // Level 3: Fun Shell Creatures & Trees
+  // Level 2: Native Bash Builtins
+  obj_2_1: 'Type "type echo" to inspect a Bash builtin',
+  obj_2_2: 'Type "printf \\"Hello %s!\\\\n\\" Tux" to format output',
+  obj_2_3: 'Type "alias ll=\\"ls -l\\"" to create a shortcut',
+  // Level 3: Folder Trees & Shell Variables
   obj_3_1: 'Type "tree" to map folders',
-  obj_3_2: 'Type "cowsay Linux is awesome" to make cow speak',
-  obj_3_3: 'Type "fortune" for a kid-friendly quote',
+  obj_3_2: 'Type "export HERO=Tux" to save a variable',
+  obj_3_3: 'Type "echo $HERO" to print your variable',
 
   // Level 4: Terminal Power Keys: Shortcuts & History
   obj_4_1: 'Type "history" to review previous commands',
@@ -130,9 +131,12 @@ function getDynamicPlaceholder(
 
 const LINUX_SHORTCUT_KEYS = [
   { id: 'tab', label: 'Tab ⇥', title: 'Auto-complete commands & paths' },
-  { id: 'ctrl_c', label: 'Ctrl+C', title: 'Cancel current line/command' },
+  { id: 'ctrl', label: 'Ctrl', title: 'Toggle Ctrl modifier (press Ctrl then C, A, E, B, F, K, U, W, Y, L, X...)' },
+  { id: 'alt', label: 'Alt', title: 'Toggle Alt modifier (press Alt then B, F, D, T, U, L, C, Backspace, ., ?)' },
+  { id: 'arrow_left', label: '←', title: 'Move cursor left (Ctrl/Alt + ← jumps word)' },
   { id: 'arrow_up', label: '↑', title: 'Previous command in history' },
   { id: 'arrow_down', label: '↓', title: 'Next command in history' },
+  { id: 'arrow_right', label: '→', title: 'Move cursor right (Ctrl/Alt + → jumps word)' },
   { id: 'history', label: 'history', title: 'Display last 13 commands run' },
   { id: 'pipe', label: '|', title: 'Pipe output to next command' },
   { id: 'slash', label: '/', title: 'Directory path slash' },
@@ -210,6 +214,11 @@ export const TerminalSimulator: React.FC<TerminalSimulatorProps> = ({
   useEffect(() => {
     setOutputItems([]);
     setInputVal('');
+    setCursorIndex(0);
+    setCtrlArmed(false);
+    setAltArmed(false);
+    setCtrlXPending(false);
+    setCtrlXSticky(false);
     setTabSuggestions([]);
     setHintSpell(null);
     const t = setTimeout(focusTerminalInput, 50);
@@ -221,6 +230,11 @@ export const TerminalSimulator: React.FC<TerminalSimulatorProps> = ({
     if (clearSignal > 0) {
       setOutputItems([]);
       setInputVal('');
+      setCursorIndex(0);
+      setCtrlArmed(false);
+      setAltArmed(false);
+      setCtrlXPending(false);
+      setCtrlXSticky(false);
       setTabSuggestions([]);
       setHintSpell(null);
       setHistoryIndex(-1);
@@ -233,9 +247,38 @@ export const TerminalSimulator: React.FC<TerminalSimulatorProps> = ({
   const [copiedIndex, setCopiedIndex] = useState<number | null>(null);
   const [tabSuggestions, setTabSuggestions] = useState<string[]>([]);
 
+  // Readline editing state: kill buffer, undo stack, sticky Ctrl/Alt, Ctrl+X two-key chord, and Ctrl+R/S history search
+  const [killBuffer, setKillBuffer] = useState<string>('');
+  const [undoStack, setUndoStack] = useState<{ value: string; cursor: number }[]>([]);
+  const [ctrlXPending, setCtrlXPending] = useState<boolean>(false);
+  const [ctrlXSticky, setCtrlXSticky] = useState<boolean>(false);
+  const [ctrlArmed, setCtrlArmed] = useState<boolean>(false);
+  const [altArmed, setAltArmed] = useState<boolean>(false);
+  const [cursorIndex, setCursorIndex] = useState<number>(0);
+  const [quickKeyHint, setQuickKeyHint] = useState<string | null>(null);
+  const [searchMode, setSearchMode] = useState<'backward' | 'forward' | null>(null);
+  const [searchQuery, setSearchQuery] = useState<string>('');
+  const [searchMatchIdx, setSearchMatchIdx] = useState<number>(-1);
+  const [outputPaused, setOutputPaused] = useState<boolean>(false);
+
   const terminalEndRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const outputContainerRef = useRef<HTMLDivElement>(null);
+  const quickHintTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const flashQuickHint = (msg: string) => {
+    setQuickKeyHint(msg);
+    if (quickHintTimerRef.current) clearTimeout(quickHintTimerRef.current);
+    quickHintTimerRef.current = setTimeout(() => {
+      setQuickKeyHint(null);
+    }, 1800);
+  };
+
+  useEffect(() => {
+    return () => {
+      if (quickHintTimerRef.current) clearTimeout(quickHintTimerRef.current);
+    };
+  }, []);
 
   // Auto-resize textarea height as content expands or wraps
   useEffect(() => {
@@ -278,73 +321,128 @@ export const TerminalSimulator: React.FC<TerminalSimulatorProps> = ({
     }
   }, [outputItems]);
 
+  const getCurrentSelection = () => {
+    const el = inputRef.current;
+    const rawStart = el ? el.selectionStart : cursorIndex;
+    const rawEnd = el ? el.selectionEnd : cursorIndex;
+    const start = Math.max(0, Math.min(inputVal.length, rawStart ?? inputVal.length));
+    const end = Math.max(start, Math.min(inputVal.length, rawEnd ?? start));
+    return { start, end };
+  };
+
   const appendKeyText = (text: string) => {
-    setInputVal(prev => {
-      if (!prev) return text.trimStart();
-      if (text.startsWith(' ') && prev.endsWith(' ')) {
-        return `${prev}${text.trimStart()}`;
-      }
-      return `${prev}${text}`;
-    });
+    const { start, end } = getCurrentSelection();
+    const before = inputVal.slice(0, start);
+    const after = inputVal.slice(end);
+    let insertStr = text;
+    if (!before) {
+      insertStr = text.trimStart();
+    } else if (text.startsWith(' ') && before.endsWith(' ')) {
+      insertStr = text.trimStart();
+    }
+    const nextVal = `${before}${insertStr}${after}`;
+    const nextCursor = before.length + insertStr.length;
+    setUndoStack(prev => [...prev.slice(-24), { value: inputVal, cursor: start }]);
+    setInputVal(nextVal);
     setHasTypedManually(true);
-    inputRef.current?.focus({ preventScroll: true });
+    focusTerminalInput();
+    setCursorPos(nextCursor, nextVal.length);
   };
 
   const navigateHistoryUp = () => {
-    if (commandHistory.length === 0) return;
+    if (commandHistory.length === 0) {
+      flashQuickHint('No command history yet — run a command first!');
+      return;
+    }
     if (historyIndex === -1) {
       setDraftInput(inputVal);
       const nextIdx = commandHistory.length - 1;
+      const nextVal = commandHistory[nextIdx];
       setHistoryIndex(nextIdx);
-      setInputVal(commandHistory[nextIdx]);
+      setInputVal(nextVal);
+      setCursorPos(nextVal.length, nextVal.length);
     } else if (historyIndex > 0) {
       const nextIdx = historyIndex - 1;
+      const nextVal = commandHistory[nextIdx];
       setHistoryIndex(nextIdx);
-      setInputVal(commandHistory[nextIdx]);
+      setInputVal(nextVal);
+      setCursorPos(nextVal.length, nextVal.length);
+    } else {
+      flashQuickHint('Already at oldest command in history');
     }
   };
 
   const navigateHistoryDown = () => {
-    if (historyIndex === -1) return;
+    if (commandHistory.length === 0 || historyIndex === -1) {
+      if (commandHistory.length === 0) {
+        flashQuickHint('No command history yet — run a command first!');
+      }
+      return;
+    }
     if (historyIndex < commandHistory.length - 1) {
       const nextIdx = historyIndex + 1;
+      const nextVal = commandHistory[nextIdx];
       setHistoryIndex(nextIdx);
-      setInputVal(commandHistory[nextIdx]);
+      setInputVal(nextVal);
+      setCursorPos(nextVal.length, nextVal.length);
     } else {
       setHistoryIndex(-1);
       setInputVal(draftInput);
+      setCursorPos(draftInput.length, draftInput.length);
     }
+  };
+
+  const moveWordLeft = (pos: number): number => {
+    let idx = pos;
+    while (idx > 0 && !/[a-zA-Z0-9_]/.test(inputVal[idx - 1])) idx--;
+    while (idx > 0 && /[a-zA-Z0-9_]/.test(inputVal[idx - 1])) idx--;
+    return idx;
+  };
+
+  const moveWordRight = (pos: number): number => {
+    let idx = pos;
+    while (idx < inputVal.length && !/[a-zA-Z0-9_]/.test(inputVal[idx])) idx++;
+    while (idx < inputVal.length && /[a-zA-Z0-9_]/.test(inputVal[idx])) idx++;
+    return idx;
   };
 
   const handleQuickKey = (keyId: string) => {
     if (keyId === 'tab') {
       handleTabCompletion();
-      inputRef.current?.focus({ preventScroll: true });
-    } else if (keyId === 'ctrl_c') {
-      if (inputVal) {
-        setOutputItems(prev => [
-          ...prev,
-          {
-            id: `canc_${Date.now()}`,
-            type: 'command',
-            text: `${inputVal}^C`,
-            path: vfsState.currentPath
-          }
-        ]);
-      }
-      setInputVal('');
-      setHistoryIndex(-1);
-      setDraftInput('');
-      inputRef.current?.focus({ preventScroll: true });
+      focusTerminalInput();
+    } else if (keyId === 'ctrl') {
+      setAltArmed(false);
+      setCtrlArmed(prev => !prev);
+      focusTerminalInput();
+    } else if (keyId === 'alt') {
+      setCtrlArmed(false);
+      setAltArmed(prev => !prev);
+      focusTerminalInput();
+    } else if (keyId === 'arrow_left') {
+      const { start, end } = getCurrentSelection();
+      const basePos = end > start ? start : start;
+      const nextPos = ctrlArmed || altArmed ? moveWordLeft(basePos) : Math.max(0, basePos - 1);
+      if (ctrlArmed) setCtrlArmed(false);
+      if (altArmed) setAltArmed(false);
+      focusTerminalInput();
+      setCursorPos(nextPos, inputVal.length);
+    } else if (keyId === 'arrow_right') {
+      const { start, end } = getCurrentSelection();
+      const basePos = end > start ? end : start;
+      const nextPos = ctrlArmed || altArmed ? moveWordRight(basePos) : Math.min(inputVal.length, basePos + 1);
+      if (ctrlArmed) setCtrlArmed(false);
+      if (altArmed) setAltArmed(false);
+      focusTerminalInput();
+      setCursorPos(nextPos, inputVal.length);
     } else if (keyId === 'arrow_up') {
       navigateHistoryUp();
-      inputRef.current?.focus({ preventScroll: true });
+      focusTerminalInput();
     } else if (keyId === 'arrow_down') {
       navigateHistoryDown();
-      inputRef.current?.focus({ preventScroll: true });
+      focusTerminalInput();
     } else if (keyId === 'history') {
       setShowHistoryDrawer(prev => !prev);
-      inputRef.current?.focus({ preventScroll: true });
+      focusTerminalInput();
     } else if (keyId === 'pipe') {
       appendKeyText(' | ');
     } else if (keyId === 'slash') {
@@ -377,6 +475,11 @@ export const TerminalSimulator: React.FC<TerminalSimulatorProps> = ({
     setCommandHistory(nextHistory);
     setHistoryIndex(-1);
     setDraftInput('');
+    setCursorIndex(0);
+    setCtrlArmed(false);
+    setAltArmed(false);
+    setCtrlXPending(false);
+    setCtrlXSticky(false);
 
     // Echo input command
     const cmdItem: TerminalOutputItem = {
@@ -605,7 +708,8 @@ export const TerminalSimulator: React.FC<TerminalSimulatorProps> = ({
         `  grep <word>  -> Search for text inside files`,
         `  chmod +x <f> -> Make a script executable`,
         `  ps aux       -> List active processes`,
-        `  cowsay <msg> -> Make a friendly cow say your message!`,
+        `  type <cmd>   -> Check if a command is a Bash builtin`,
+        `  shortcuts    -> List all 33 Bash key bindings`,
         `  clear        -> Clear terminal screen (Ctrl + L)`,
         `━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━`,
         `💡 Type 'tasks' to see what your current mission needs!`
@@ -624,6 +728,47 @@ export const TerminalSimulator: React.FC<TerminalSimulatorProps> = ({
       setTabSuggestions([]);
       if (onCommandExecuted) {
         onCommandExecuted(cmd, ['cheatsheet_viewed'], {
+          clickedTerminal: hasClickedTerminal,
+          typedManually: isManual,
+          keystrokeCount: currentKeystrokes
+        });
+      }
+      return;
+    }
+
+    if (lowerCmd === 'shortcuts' || lowerCmd === 'keybindings' || lowerCmd === 'keybinds' || lowerCmd === 'keys') {
+      const groupedText = KEY_BINDING_CATEGORIES
+        .filter(c => c.id !== 'all')
+        .map(cat => {
+          const items = BASH_KEY_BINDINGS.filter(b => b.category === cat.id);
+          return [
+            `  [ ${cat.label.toUpperCase()} ]`,
+            ...items.map(b => `    ${b.shortcut.padEnd(20, ' ')} -> ${b.description}`)
+          ].join('\n');
+        })
+        .join('\n\n');
+
+      const text = [
+        `⌨️ Bash Readline Key Bindings (All ${BASH_KEY_BINDINGS.length} Shortcuts):`,
+        `━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━`,
+        groupedText,
+        `━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━`,
+        `💡 Try them right here in the terminal or play "KeyBinds" in Arcade!`
+      ].join('\n');
+
+      setOutputItems(prev => [...prev, cmdItem, {
+        id: `out_${Date.now()}_${Math.random()}`,
+        type: 'system',
+        text
+      }]);
+      setInputVal('');
+      setHistoryIndex(-1);
+      setKeystrokeCount(0);
+      setHasTypedManually(false);
+      setHintSpell(null);
+      setTabSuggestions([]);
+      if (onCommandExecuted) {
+        onCommandExecuted(cmd, ['keybindings_viewed'], {
           clickedTerminal: hasClickedTerminal,
           typedManually: isManual,
           keystrokeCount: currentKeystrokes
@@ -779,35 +924,224 @@ export const TerminalSimulator: React.FC<TerminalSimulatorProps> = ({
     }
   };
 
-  const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    // Detect real typing
-    if (
-      e.key !== 'Enter' &&
-      e.key !== 'Tab' &&
-      e.key !== 'ArrowUp' &&
-      e.key !== 'ArrowDown' &&
-      e.key !== 'Shift' &&
-      e.key !== 'Control' &&
-      e.key !== 'Alt' &&
-      e.key !== 'Meta'
-    ) {
-      setHasTypedManually(true);
-      setKeystrokeCount(prev => prev + 1);
+  const applyReadlineEdit = (newVal: string, newCursor: number, recordUndo = true) => {
+    const el = inputRef.current;
+    const prevCursor = el?.selectionStart ?? inputVal.length;
+    if (recordUndo && newVal !== inputVal) {
+      setUndoStack(prev => [...prev.slice(-24), { value: inputVal, cursor: prevCursor }]);
     }
+    setInputVal(newVal);
+    setHasTypedManually(true);
+    setCursorPos(newCursor, newVal.length);
+  };
 
-    // Arrow Up / Down for cycling through the last 13 commands (only when not holding Shift)
-    if (e.key === 'ArrowUp' && !e.shiftKey) {
-      e.preventDefault();
+  const setCursorPos = (newCursor: number, maxLen: number = inputVal.length) => {
+    const clamped = Math.max(0, Math.min(maxLen, newCursor));
+    setCursorIndex(clamped);
+    if (inputRef.current) {
+      try {
+        inputRef.current.selectionStart = clamped;
+        inputRef.current.selectionEnd = clamped;
+      } catch {
+        // Ignore if element is temporarily detached
+      }
+    }
+    requestAnimationFrame(() => {
+      if (inputRef.current) {
+        const reClamped = Math.max(0, Math.min(inputRef.current.value.length, clamped));
+        inputRef.current.selectionStart = reClamped;
+        inputRef.current.selectionEnd = reClamped;
+      }
+    });
+  };
+
+  const performUndo = () => {
+    if (undoStack.length === 0) return;
+    const last = undoStack[undoStack.length - 1];
+    setUndoStack(prev => prev.slice(0, -1));
+    setInputVal(last.value);
+    setCursorPos(last.cursor, last.value.length);
+  };
+
+  const findHistoryMatch = (query: string, direction: 'backward' | 'forward', startFromIdx: number): number => {
+    if (commandHistory.length === 0) return -1;
+    const q = query.toLowerCase();
+    if (direction === 'backward') {
+      const start = startFromIdx < 0 ? commandHistory.length - 1 : Math.min(startFromIdx, commandHistory.length - 1);
+      for (let i = start; i >= 0; i--) {
+        if (!q || commandHistory[i].toLowerCase().includes(q)) return i;
+      }
+    } else {
+      const start = startFromIdx < 0 ? 0 : Math.max(0, startFromIdx);
+      for (let i = start; i < commandHistory.length; i++) {
+        if (!q || commandHistory[i].toLowerCase().includes(q)) return i;
+      }
+    }
+    return -1;
+  };
+
+  const dispatchCtrlXChord = (keyLower: string, hasCtrlModifier: boolean): boolean => {
+    if (!hasCtrlModifier && !ctrlXSticky) return false;
+    if (keyLower === 'u') {
+      performUndo();
+      return true;
+    }
+    if (keyLower === 'e') {
+      setOutputItems(prev => [
+        ...prev,
+        {
+          id: `edit_${Date.now()}`,
+          type: 'system',
+          text: `📝 [$EDITOR] Editing buffer: "${inputVal || '(empty line)'}"`
+        }
+      ]);
+      return true;
+    }
+    if (keyLower === 'v') {
+      setOutputItems(prev => [
+        ...prev,
+        {
+          id: `bashv_${Date.now()}`,
+          type: 'system',
+          text: 'GNU bash, version 5.2.21(1)-release (x86_64-pc-linux-gnu) — Jumbo-Linux Kids'
+        }
+      ]);
+      return true;
+    }
+    return false;
+  };
+
+  const dispatchCtrlShortcut = (
+    keyLower: string,
+    rawKey: string,
+    code: string,
+    shiftKey: boolean,
+    pos: number,
+    endPos: number,
+    usedStickyCtrl: boolean
+  ): boolean => {
+    if (keyLower === 'x') {
+      setCtrlXPending(true);
+      setCtrlXSticky(usedStickyCtrl);
+      return true;
+    }
+    if (keyLower === 'a') {
+      setCursorPos(0, inputVal.length);
+      return true;
+    }
+    if (keyLower === 'e') {
+      setCursorPos(inputVal.length, inputVal.length);
+      return true;
+    }
+    if (keyLower === 'b') {
+      setCursorPos(Math.max(0, pos - 1), inputVal.length);
+      return true;
+    }
+    if (keyLower === 'f') {
+      setCursorPos(Math.min(inputVal.length, pos + 1), inputVal.length);
+      return true;
+    }
+    if (keyLower === 'd') {
+      if (inputVal.length === 0) {
+        setOutputItems(prev => [
+          ...prev,
+          { id: `eof_${Date.now()}`, type: 'system', text: 'logout (Ctrl+D on empty line — terminal stays ready for your next quest!)' }
+        ]);
+      } else if (pos < inputVal.length) {
+        applyReadlineEdit(inputVal.slice(0, pos) + inputVal.slice(pos + 1), pos);
+      }
+      return true;
+    }
+    if (keyLower === 'h') {
+      if (endPos > pos) {
+        applyReadlineEdit(inputVal.slice(0, pos) + inputVal.slice(endPos), pos);
+      } else if (pos > 0) {
+        applyReadlineEdit(inputVal.slice(0, pos - 1) + inputVal.slice(pos), pos - 1);
+      }
+      return true;
+    }
+    if (keyLower === 'j' || keyLower === 'm') {
+      handleRunCommand();
+      return true;
+    }
+    if (keyLower === 'k') {
+      const cut = inputVal.slice(pos);
+      if (cut) setKillBuffer(cut);
+      applyReadlineEdit(inputVal.slice(0, pos), pos);
+      return true;
+    }
+    if (keyLower === 'u') {
+      if (inputVal) setKillBuffer(inputVal);
+      applyReadlineEdit('', 0);
+      return true;
+    }
+    if (keyLower === 'w') {
+      let start = pos;
+      while (start > 0 && /\s/.test(inputVal[start - 1])) start--;
+      while (start > 0 && /\S/.test(inputVal[start - 1])) start--;
+      const cut = inputVal.slice(start, pos);
+      if (cut) setKillBuffer(cut);
+      applyReadlineEdit(inputVal.slice(0, start) + inputVal.slice(pos), start);
+      return true;
+    }
+    if (keyLower === 'y') {
+      if (killBuffer) {
+        applyReadlineEdit(inputVal.slice(0, pos) + killBuffer + inputVal.slice(pos), pos + killBuffer.length);
+      }
+      return true;
+    }
+    if (keyLower === 't') {
+      if (inputVal.length >= 2) {
+        const swapEnd = pos === inputVal.length || pos === 0 ? Math.max(2, pos) : pos + 1;
+        if (swapEnd >= 2 && swapEnd <= inputVal.length) {
+          const i1 = swapEnd - 2;
+          const i2 = swapEnd - 1;
+          const swapped = inputVal.slice(0, i1) + inputVal[i2] + inputVal[i1] + inputVal.slice(swapEnd);
+          applyReadlineEdit(swapped, swapEnd);
+        }
+      }
+      return true;
+    }
+    if (rawKey === '_' || (shiftKey && (rawKey === '-' || code === 'Minus'))) {
+      performUndo();
+      return true;
+    }
+    if (keyLower === 'p') {
       navigateHistoryUp();
-    } else if (e.key === 'ArrowDown' && !e.shiftKey) {
-      e.preventDefault();
+      return true;
+    }
+    if (keyLower === 'n') {
       navigateHistoryDown();
-    } else if (e.key === 'Tab') {
-      e.preventDefault();
-      // Auto-complete suggestions
-      handleTabCompletion();
-    } else if (e.key === 'c' && e.ctrlKey) {
-      e.preventDefault();
+      return true;
+    }
+    if (keyLower === 'r') {
+      setDraftInput(inputVal);
+      setSearchMode('backward');
+      setSearchQuery('');
+      const idx = findHistoryMatch('', 'backward', commandHistory.length - 1);
+      setSearchMatchIdx(idx);
+      if (idx !== -1) {
+        const matched = commandHistory[idx];
+        setInputVal(matched);
+        setCursorPos(matched.length, matched.length);
+      }
+      return true;
+    }
+    if (keyLower === 's') {
+      setOutputPaused(prev => !prev);
+      setDraftInput(inputVal);
+      setSearchMode('forward');
+      setSearchQuery('');
+      const idx = findHistoryMatch('', 'forward', 0);
+      setSearchMatchIdx(idx);
+      if (idx !== -1) {
+        const matched = commandHistory[idx];
+        setInputVal(matched);
+        setCursorPos(matched.length, matched.length);
+      }
+      return true;
+    }
+    if (keyLower === 'c') {
       setOutputItems(prev => [
         ...prev,
         {
@@ -818,10 +1152,311 @@ export const TerminalSimulator: React.FC<TerminalSimulatorProps> = ({
         }
       ]);
       setInputVal('');
-    } else if (e.key === 'l' && e.ctrlKey) {
-      e.preventDefault();
+      setCursorIndex(0);
+      setHistoryIndex(-1);
+      setDraftInput('');
+      setOutputPaused(false);
+      return true;
+    }
+    if (keyLower === 'l') {
       setOutputItems([]);
-    } else if (e.key === 'Enter') {
+      return true;
+    }
+    return false;
+  };
+
+  const dispatchAltShortcut = (
+    keyLower: string,
+    rawKey: string,
+    code: string,
+    shiftKey: boolean,
+    pos: number
+  ): boolean => {
+    if (keyLower === 'b') {
+      setCursorPos(moveWordLeft(pos), inputVal.length);
+      return true;
+    }
+    if (keyLower === 'f') {
+      setCursorPos(moveWordRight(pos), inputVal.length);
+      return true;
+    }
+    if (keyLower === 'd') {
+      const endIdx = moveWordRight(pos);
+      const cut = inputVal.slice(pos, endIdx);
+      if (cut) setKillBuffer(cut);
+      applyReadlineEdit(inputVal.slice(0, pos) + inputVal.slice(endIdx), pos);
+      return true;
+    }
+    if (rawKey === 'Backspace') {
+      const startIdx = moveWordLeft(pos);
+      const cut = inputVal.slice(startIdx, pos);
+      if (cut) setKillBuffer(cut);
+      applyReadlineEdit(inputVal.slice(0, startIdx) + inputVal.slice(pos), startIdx);
+      return true;
+    }
+    if (keyLower === 't') {
+      const tokens = inputVal.match(/\S+/g);
+      if (tokens && tokens.length >= 2) {
+        const last = tokens[tokens.length - 1];
+        const prevWord = tokens[tokens.length - 2];
+        const lastIdx = inputVal.lastIndexOf(last);
+        const prevIdx = inputVal.lastIndexOf(prevWord, lastIdx - 1);
+        if (prevIdx !== -1 && lastIdx !== -1) {
+          const between = inputVal.slice(prevIdx + prevWord.length, lastIdx);
+          const nextVal =
+            inputVal.slice(0, prevIdx) +
+            last +
+            between +
+            prevWord +
+            inputVal.slice(lastIdx + last.length);
+          applyReadlineEdit(nextVal, lastIdx + prevWord.length);
+        }
+      }
+      return true;
+    }
+    if (keyLower === 'u' || keyLower === 'l' || keyLower === 'c') {
+      let startIdx = pos;
+      while (startIdx < inputVal.length && !/[a-zA-Z0-9_]/.test(inputVal[startIdx])) startIdx++;
+      let endIdx = startIdx;
+      while (endIdx < inputVal.length && /[a-zA-Z0-9_]/.test(inputVal[endIdx])) endIdx++;
+      if (endIdx > startIdx) {
+        const word = inputVal.slice(startIdx, endIdx);
+        const transformed =
+          keyLower === 'u'
+            ? word.toUpperCase()
+            : keyLower === 'l'
+            ? word.toLowerCase()
+            : word.charAt(0).toUpperCase() + word.slice(1).toLowerCase();
+        applyReadlineEdit(inputVal.slice(0, startIdx) + transformed + inputVal.slice(endIdx), endIdx);
+      }
+      return true;
+    }
+    if (rawKey === '.') {
+      const lastCmd = commandHistory[commandHistory.length - 1];
+      if (lastCmd) {
+        const parts = lastCmd.trim().split(/\s+/);
+        const lastArg = parts[parts.length - 1];
+        if (lastArg) {
+          applyReadlineEdit(inputVal.slice(0, pos) + lastArg + inputVal.slice(pos), pos + lastArg.length);
+        }
+      }
+      return true;
+    }
+    if (rawKey === '?' || (shiftKey && code === 'Slash')) {
+      handleTabCompletion();
+      return true;
+    }
+    return false;
+  };
+
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    const keyLower = e.key.toLowerCase();
+
+    // Pure modifier keys must never cancel armed Ctrl/Alt or Ctrl+X chords
+    if (e.key === 'Control' || e.key === 'Shift' || e.key === 'Alt' || e.key === 'Meta') {
+      return;
+    }
+
+    const effectiveCtrl = (e.ctrlKey || ctrlArmed) && !e.altKey;
+    const effectiveAlt = (e.altKey || altArmed) && !e.ctrlKey;
+
+    // Detect real typing
+    if (
+      e.key !== 'Enter' &&
+      e.key !== 'Tab' &&
+      e.key !== 'ArrowUp' &&
+      e.key !== 'ArrowDown' &&
+      e.key !== 'ArrowLeft' &&
+      e.key !== 'ArrowRight'
+    ) {
+      setHasTypedManually(true);
+      setKeystrokeCount(prev => prev + 1);
+    }
+
+    // Escape cancels any armed sticky modifiers cleanly
+    if (e.key === 'Escape' && (ctrlArmed || altArmed || ctrlXPending)) {
+      e.preventDefault();
+      setCtrlArmed(false);
+      setAltArmed(false);
+      setCtrlXPending(false);
+      setCtrlXSticky(false);
+      return;
+    }
+
+    // Handle active Ctrl+X two-key chord first
+    if (ctrlXPending) {
+      setCtrlXPending(false);
+      const handledChord = dispatchCtrlXChord(keyLower, e.ctrlKey || ctrlArmed);
+      setCtrlXSticky(false);
+      setCtrlArmed(false);
+      if (handledChord) {
+        e.preventDefault();
+        return;
+      }
+    }
+
+    // Cancel search or current command (Ctrl+G)
+    if (effectiveCtrl && !effectiveAlt && keyLower === 'g') {
+      e.preventDefault();
+      setCtrlArmed(false);
+      if (searchMode) {
+        setSearchMode(null);
+        setSearchQuery('');
+        setSearchMatchIdx(-1);
+        setInputVal(draftInput);
+        setCursorPos(draftInput.length, draftInput.length);
+      } else {
+        setCtrlXPending(false);
+        setCtrlXSticky(false);
+        setInputVal('');
+        setCursorIndex(0);
+      }
+      return;
+    }
+
+    // Interactive Ctrl+R / Ctrl+S history search handling
+    if (searchMode) {
+      if (effectiveCtrl && !effectiveAlt && keyLower === 'r') {
+        e.preventDefault();
+        setCtrlArmed(false);
+        setSearchMode('backward');
+        const nextIdx = findHistoryMatch(searchQuery, 'backward', searchMatchIdx > 0 ? searchMatchIdx - 1 : commandHistory.length - 1);
+        if (nextIdx !== -1) {
+          setSearchMatchIdx(nextIdx);
+          const matched = commandHistory[nextIdx];
+          setInputVal(matched);
+          setCursorPos(matched.length, matched.length);
+        }
+        return;
+      }
+      if (effectiveCtrl && !effectiveAlt && keyLower === 's') {
+        e.preventDefault();
+        setCtrlArmed(false);
+        setSearchMode('forward');
+        const nextIdx = findHistoryMatch(searchQuery, 'forward', searchMatchIdx >= 0 ? searchMatchIdx + 1 : 0);
+        if (nextIdx !== -1) {
+          setSearchMatchIdx(nextIdx);
+          const matched = commandHistory[nextIdx];
+          setInputVal(matched);
+          setCursorPos(matched.length, matched.length);
+        }
+        return;
+      }
+      if (e.key === 'Escape' || e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+        e.preventDefault();
+        setSearchMode(null);
+        setSearchQuery('');
+        return;
+      }
+      if (e.key === 'Backspace') {
+        e.preventDefault();
+        const nextQ = searchQuery.slice(0, -1);
+        setSearchQuery(nextQ);
+        const matchIdx = findHistoryMatch(nextQ, searchMode, searchMode === 'backward' ? commandHistory.length - 1 : 0);
+        setSearchMatchIdx(matchIdx);
+        if (matchIdx !== -1) {
+          const matched = commandHistory[matchIdx];
+          setInputVal(matched);
+          setCursorPos(matched.length, matched.length);
+        }
+        return;
+      }
+      if (e.key === 'Enter' || (effectiveCtrl && (keyLower === 'j' || keyLower === 'm'))) {
+        e.preventDefault();
+        setCtrlArmed(false);
+        const cmdToExecute = searchMatchIdx !== -1 ? commandHistory[searchMatchIdx] : inputVal;
+        setSearchMode(null);
+        setSearchQuery('');
+        setSearchMatchIdx(-1);
+        handleRunCommand(cmdToExecute);
+        return;
+      }
+      if (e.key.length === 1 && !effectiveCtrl && !effectiveAlt && !e.metaKey) {
+        e.preventDefault();
+        const nextQ = searchQuery + e.key;
+        setSearchQuery(nextQ);
+        const matchIdx = findHistoryMatch(nextQ, searchMode, searchMode === 'backward' ? commandHistory.length - 1 : 0);
+        if (matchIdx !== -1) {
+          setSearchMatchIdx(matchIdx);
+          const matched = commandHistory[matchIdx];
+          setInputVal(matched);
+          setCursorPos(matched.length, matched.length);
+        }
+        return;
+      }
+    }
+
+    const el = inputRef.current;
+    const pos = el?.selectionStart ?? cursorIndex;
+    const endPos = el?.selectionEnd ?? pos;
+
+    // 4 Direction Arrows: Up/Down navigate history, Left/Right move cursor (or jump words with Ctrl/Alt)
+    if (e.key === 'ArrowUp' && !e.shiftKey) {
+      e.preventDefault();
+      navigateHistoryUp();
+      return;
+    }
+    if (e.key === 'ArrowDown' && !e.shiftKey) {
+      e.preventDefault();
+      navigateHistoryDown();
+      return;
+    }
+    if (e.key === 'ArrowLeft' && !e.shiftKey) {
+      if (effectiveCtrl || effectiveAlt) {
+        e.preventDefault();
+        setCursorPos(moveWordLeft(pos), inputVal.length);
+        if (ctrlArmed) setCtrlArmed(false);
+        if (altArmed) setAltArmed(false);
+      } else {
+        requestAnimationFrame(() => {
+          if (inputRef.current) {
+            setCursorIndex(inputRef.current.selectionStart ?? Math.max(0, pos - 1));
+          }
+        });
+      }
+      return;
+    }
+    if (e.key === 'ArrowRight' && !e.shiftKey) {
+      if (effectiveCtrl || effectiveAlt) {
+        e.preventDefault();
+        setCursorPos(moveWordRight(pos), inputVal.length);
+        if (ctrlArmed) setCtrlArmed(false);
+        if (altArmed) setAltArmed(false);
+      } else {
+        requestAnimationFrame(() => {
+          if (inputRef.current) {
+            setCursorIndex(inputRef.current.selectionStart ?? Math.min(inputVal.length, pos + 1));
+          }
+        });
+      }
+      return;
+    }
+
+    if (e.key === 'Tab') {
+      e.preventDefault();
+      handleTabCompletion();
+      return;
+    }
+
+    if (effectiveCtrl && !effectiveAlt) {
+      const handled = dispatchCtrlShortcut(keyLower, e.key, e.code, e.shiftKey, pos, endPos, ctrlArmed);
+      if (ctrlArmed) setCtrlArmed(false);
+      if (handled) {
+        e.preventDefault();
+      }
+      return;
+    }
+
+    if (effectiveAlt && !effectiveCtrl) {
+      const handled = dispatchAltShortcut(keyLower, e.key, e.code, e.shiftKey, pos);
+      if (altArmed) setAltArmed(false);
+      if (handled) {
+        e.preventDefault();
+      }
+      return;
+    }
+
+    if (e.key === 'Enter') {
       if (e.shiftKey) {
         // Shift+Enter: Allow native newline insertion to test text wrapping down to next line
         return;
@@ -836,12 +1471,14 @@ export const TerminalSimulator: React.FC<TerminalSimulatorProps> = ({
 
     if (result.matchCount === 1) {
       setInputVal(result.completedText);
+      setCursorPos(result.completedText.length, result.completedText.length);
       setTabSuggestions([]);
       setHasTypedManually(true);
       playTabCompletionSound();
     } else if (result.matchCount > 1) {
       if (result.completedText !== inputVal) {
         setInputVal(result.completedText);
+        setCursorPos(result.completedText.length, result.completedText.length);
       }
       setTabSuggestions(result.suggestions);
       playTabCompletionSound();
@@ -868,17 +1505,20 @@ export const TerminalSimulator: React.FC<TerminalSimulatorProps> = ({
 
   const applySuggestion = (suggestion: string) => {
     const lastSpaceIdx = inputVal.lastIndexOf(' ');
+    let nextVal = inputVal;
     if (lastSpaceIdx === -1) {
       const isDir = suggestion.endsWith('/');
-      setInputVal(suggestion + (isDir ? '' : ' '));
+      nextVal = suggestion + (isDir ? '' : ' ');
     } else {
       const lead = inputVal.slice(0, lastSpaceIdx + 1);
       const token = inputVal.slice(lastSpaceIdx + 1);
       const lastSlash = token.lastIndexOf('/');
       const dirPart = lastSlash !== -1 ? token.slice(0, lastSlash + 1) : '';
       const isDir = suggestion.endsWith('/');
-      setInputVal(lead + dirPart + suggestion + (isDir ? '' : ' '));
+      nextVal = lead + dirPart + suggestion + (isDir ? '' : ' ');
     }
+    setInputVal(nextVal);
+    setCursorPos(nextVal.length, nextVal.length);
     setTabSuggestions([]);
     setHasTypedManually(true);
     playTabCompletionSound();
@@ -1132,6 +1772,27 @@ export const TerminalSimulator: React.FC<TerminalSimulatorProps> = ({
           </div>
         )}
 
+        {/* Active Readline Chord / Sticky Modifier / Search Banner */}
+        {(ctrlXPending || ctrlArmed || altArmed || searchMode || outputPaused || quickKeyHint) && (
+          <div className="px-2.5 py-1 rounded-lg bg-indigo-950/80 border border-indigo-500/40 text-[11px] font-mono text-indigo-200 flex items-center justify-between gap-2">
+            <span>
+              {ctrlXPending
+                ? '⌨️ Ctrl+X chord active — press U (Undo), E (Editor), or V (Bash version) • Ctrl+G to cancel'
+                : ctrlArmed
+                ? '⌨️ Ctrl active — press C, A, E, B, F, D, H, K, L, R, U, W, Y, X, ← or → (tap Ctrl again to cancel)'
+                : altArmed
+                ? '⌨️ Alt active — press B, F, D, T, U, L, C, ., ?, ← or → (tap Alt again to cancel)'
+                : searchMode === 'backward'
+                ? `(reverse-i-search)\`${searchQuery}\`: ${inputVal || '(type to match history, Enter to run, Ctrl+G to cancel)'}`
+                : searchMode === 'forward'
+                ? `(i-search)\`${searchQuery}\`: ${inputVal || '(type to search forward, Ctrl+G to cancel)'}`
+                : quickKeyHint
+                ? `💡 ${quickKeyHint}`
+                : '⏸️ Output flow paused (Ctrl+S) — press Ctrl+S again or Ctrl+C to resume'}
+            </span>
+          </div>
+        )}
+
         {/* Live Prompt Line with Auto-wrapping and Shift+Enter support */}
         <div 
           onClick={triggerTerminalFocus}
@@ -1152,9 +1813,57 @@ export const TerminalSimulator: React.FC<TerminalSimulatorProps> = ({
               rows={1}
               value={inputVal}
               onChange={(e) => {
-                setInputVal(e.target.value);
+                const val = e.target.value;
+                const nextPos = e.target.selectionStart ?? val.length;
+                // Mobile soft-keyboard fallback for armed sticky Ctrl / Alt
+                if ((ctrlArmed || altArmed || ctrlXPending) && val.length === inputVal.length + 1) {
+                  const insertedIdx = Math.max(0, nextPos - 1);
+                  const insertedChar = val[insertedIdx];
+                  const charLower = insertedChar.toLowerCase();
+                  if (ctrlXPending) {
+                    setCtrlXPending(false);
+                    const handled = dispatchCtrlXChord(charLower, true);
+                    setCtrlXSticky(false);
+                    setCtrlArmed(false);
+                    if (handled) return;
+                  } else if (ctrlArmed) {
+                    const pos = Math.min(inputVal.length, insertedIdx);
+                    const handled = charLower === 'g'
+                      ? (() => {
+                          setSearchMode(null);
+                          setSearchQuery('');
+                          setSearchMatchIdx(-1);
+                          setInputVal('');
+                          setCursorIndex(0);
+                          return true;
+                        })()
+                      : dispatchCtrlShortcut(charLower, insertedChar, '', false, pos, pos, true);
+                    setCtrlArmed(false);
+                    if (handled) return;
+                  } else if (altArmed) {
+                    const pos = Math.min(inputVal.length, insertedIdx);
+                    const handled = dispatchAltShortcut(charLower, insertedChar, '', false, pos);
+                    setAltArmed(false);
+                    if (handled) return;
+                  }
+                }
+                setUndoStack(prev => [...prev.slice(-24), { value: inputVal, cursor: inputRef.current?.selectionStart ?? inputVal.length }]);
+                setInputVal(val);
+                setCursorIndex(nextPos);
                 setHasTypedManually(true);
                 setKeystrokeCount(prev => prev + 1);
+              }}
+              onSelect={(e) => {
+                const target = e.currentTarget;
+                setCursorIndex(target.selectionStart ?? target.value.length);
+              }}
+              onKeyUp={(e) => {
+                const target = e.currentTarget;
+                setCursorIndex(target.selectionStart ?? target.value.length);
+              }}
+              onClick={(e) => {
+                const target = e.currentTarget;
+                setCursorIndex(target.selectionStart ?? target.value.length);
               }}
               onKeyDown={handleKeyDown}
               placeholder={dynamicPlaceholder}
@@ -1162,10 +1871,12 @@ export const TerminalSimulator: React.FC<TerminalSimulatorProps> = ({
               autoCapitalize="none"
               autoCorrect="off"
               className="w-full bg-transparent border-none outline-none text-white font-['JetBrains_Mono',monospace] font-bold text-xs sm:text-sm placeholder:text-slate-400 resize-none overflow-hidden whitespace-pre-wrap break-words leading-relaxed p-0 m-0"
-              style={{ caretColor: '#34A853', minHeight: '1.4rem' }}
+              style={{ caretColor: '#4ADE80', minHeight: '1.4rem' }}
             />
-            {/* Blinking block cursor INSIDE the input field */}
-            <span className="w-2 h-3.5 sm:w-2.5 sm:h-4 bg-[#34A853] animate-blink inline-block shrink-0 rounded-xs ml-1 shadow-xs mt-0.5 sm:mt-1" />
+            {/* Blinking block cursor on empty prompt (real caret inside textarea tracks movement when typing) */}
+            {inputVal.length === 0 && (
+              <span className="w-2 h-3.5 sm:w-2.5 sm:h-4 bg-[#34A853] animate-blink inline-block shrink-0 rounded-xs ml-1 shadow-xs mt-0.5 sm:mt-1 pointer-events-none" />
+            )}
           </div>
 
           <button
@@ -1191,21 +1902,32 @@ export const TerminalSimulator: React.FC<TerminalSimulatorProps> = ({
         <span className="text-[9px] font-bold uppercase tracking-wider text-slate-500 mr-0.5 shrink-0 hidden xs:inline">
           Keys:
         </span>
-        {LINUX_SHORTCUT_KEYS.map((k) => (
-          <button
-            key={k.id}
-            type="button"
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={(e) => {
-              e.preventDefault();
-              handleQuickKey(k.id);
-            }}
-            title={k.title}
-            className="px-2 py-0.5 sm:px-2.5 sm:py-1 rounded bg-slate-800/90 hover:bg-slate-700 active:bg-[#4285F4] text-slate-300 hover:text-white active:text-white border border-slate-700/70 hover:border-slate-600 font-mono text-[11px] sm:text-xs font-bold shrink-0 transition-all cursor-pointer shadow-2xs active:scale-95"
-          >
-            {k.label}
-          </button>
-        ))}
+        {LINUX_SHORTCUT_KEYS.map((k) => {
+          const isCtrlActive = k.id === 'ctrl' && ctrlArmed;
+          const isAltActive = k.id === 'alt' && altArmed;
+          return (
+            <button
+              key={k.id}
+              type="button"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={(e) => {
+                e.preventDefault();
+                handleQuickKey(k.id);
+              }}
+              aria-pressed={isCtrlActive || isAltActive || undefined}
+              title={k.title}
+              className={`px-2 py-0.5 sm:px-2.5 sm:py-1 rounded font-mono text-[11px] sm:text-xs font-bold shrink-0 transition-all cursor-pointer shadow-2xs active:scale-95 border ${
+                isCtrlActive
+                  ? 'bg-[#4285F4] text-white border-blue-400 ring-2 ring-blue-400/40'
+                  : isAltActive
+                  ? 'bg-amber-600 text-white border-amber-400 ring-2 ring-amber-400/40'
+                  : 'bg-slate-800/90 hover:bg-slate-700 active:bg-[#4285F4] text-slate-300 hover:text-white active:text-white border-slate-700/70 hover:border-slate-600'
+              }`}
+            >
+              {k.label}
+            </button>
+          );
+        })}
       </div>
 
       {/* Terminal Footer Status Bar: STUDENT, MISSION, XP & JUMBO-LINUX KIDS */}

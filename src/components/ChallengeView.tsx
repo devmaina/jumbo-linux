@@ -13,6 +13,7 @@ import { VFSState } from '../utils/vfs';
 import { playCommandSuccessSound, playLevelCompleteSound } from '../utils/sound';
 import { askTuxHybridAI, HybridAIResult } from '../lib/firebaseAI';
 import { AIInferenceBadge } from './AIInferenceBadge';
+import { BASH_KEY_BINDINGS, KEY_BINDING_CATEGORIES, KeyBindingCategory } from '../data/keyBindings';
 
 interface ChallengeViewProps {
   level: LevelInfo;
@@ -56,6 +57,8 @@ export const ChallengeView: React.FC<ChallengeViewProps> = ({
   const [activeStepTab, setActiveStepTab] = useState<'task' | 'victory'>('task');
   const [isRevealOpen, setIsRevealOpen] = useState(false);
   const [isCheatsheetOpen, setIsCheatsheetOpen] = useState(false);
+  const [cheatsheetTab, setCheatsheetTab] = useState<'commands' | 'keybindings'>('commands');
+  const [keyBindCategory, setKeyBindCategory] = useState<'all' | KeyBindingCategory>('all');
   const [isLearnMenuOpen, setIsLearnMenuOpen] = useState(false);
   const learnMenuRef = useRef<HTMLDivElement>(null);
 
@@ -80,17 +83,24 @@ export const ChallengeView: React.FC<ChallengeViewProps> = ({
   const [taskPopup, setTaskPopup] = useState<{
     open: boolean;
     title: string;
-    description: string;
-    completedTaskName?: string;
+    didCommand?: string;
+    didSummary: string;
     nextCommand?: string;
-    hint?: string;
+    nextSummary: string;
     isMissionComplete?: boolean;
   } | null>(null);
   const [terminalClearSignal, setTerminalClearSignal] = useState(0);
   const [terminalFocusSignal, setTerminalFocusSignal] = useState(0);
   const [tuxAiReply, setTuxAiReply] = useState<HybridAIResult | null>(null);
   const [isAskingTuxGuide, setIsAskingTuxGuide] = useState(false);
-  const taskPopupTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const taskPopupTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const conciseSummary = (text?: string): string => {
+    if (!text) return '';
+    const colonIdx = text.indexOf(': ');
+    const stripped = colonIdx !== -1 && colonIdx < 32 ? text.slice(colonIdx + 2) : text;
+    return stripped.replace(/!+$/, '').trim();
+  };
 
   const allLevelsList = levels && levels.length > 0 ? levels : [level];
 
@@ -165,35 +175,117 @@ export const ChallengeView: React.FC<ChallengeViewProps> = ({
     }
   }, [progress.completedLevels, level.levelNumber]);
 
+  const tokenizeShellCommand = (input: string): string[] => {
+    const tokens: string[] = [];
+    let current = '';
+    let quote: '"' | "'" | null = null;
+    let hasToken = false;
+
+    for (let i = 0; i < input.length; i++) {
+      const ch = input[i];
+
+      if (quote) {
+        if (ch === '\\' && quote === '"' && i + 1 < input.length) {
+          const next = input[i + 1];
+          if (next === '"' || next === '\\') {
+            current += next;
+            i++;
+            continue;
+          }
+        }
+        if (ch === quote) {
+          quote = null;
+        } else {
+          current += ch;
+        }
+        hasToken = true;
+        continue;
+      }
+
+      if (ch === '"' || ch === "'") {
+        quote = ch;
+        hasToken = true;
+        continue;
+      }
+
+      if (/\s/.test(ch)) {
+        if (hasToken) {
+          tokens.push(current);
+          current = '';
+          hasToken = false;
+        }
+        continue;
+      }
+
+      if (ch === '|' || ch === '>') {
+        if (hasToken) {
+          tokens.push(current);
+          current = '';
+          hasToken = false;
+        }
+        if (ch === '>' && input[i + 1] === '>') {
+          tokens.push('>>');
+          i++;
+        } else {
+          tokens.push(ch);
+        }
+        continue;
+      }
+
+      current += ch;
+      hasToken = true;
+    }
+
+    if (hasToken) {
+      tokens.push(current);
+    }
+    return tokens;
+  };
+
   const handleCommandExecuted = (
     cmd: string, 
     events: string[], 
-    details?: CommandExecutionDetails
+    _details?: CommandExecutionDetails
   ) => {
     setHasClickedTerminal(true);
     setHasTypedCommand(true);
 
-    const newlyCompleted: string[] = [];
-    const normalizedCmd = cmd.trim().toLowerCase().replace(/\s+/g, ' ');
+    const cmdTokens = tokenizeShellCommand(cmd);
+    const normalizedLower = cmdTokens.join(' ').toLowerCase();
 
-    level.objectives.forEach(obj => {
-      if (completedObjs.includes(obj.id)) return;
-
-      const matchesWhoami = (obj.targetCheck === 'whoami' || obj.id.includes('whoami')) &&
-        (normalizedCmd === 'whoami' || normalizedCmd === 'who am i' || normalizedCmd.startsWith('who am i') || events.includes('whoami'));
-
-      if (events.includes(obj.targetCheck) || cmd.includes(obj.targetCheck) || matchesWhoami) {
-        newlyCompleted.push(obj.id);
+    const matchesObjective = (obj: (typeof level.objectives)[number]): boolean => {
+      if ((obj.targetCheck === 'whoami' || obj.id.includes('whoami')) && normalizedLower === 'who am i') {
+        return true;
       }
-    });
+      if (obj.commandToType) {
+        const expectedTokens = tokenizeShellCommand(obj.commandToType);
+        if (cmdTokens.length !== expectedTokens.length) return false;
+        return cmdTokens.every((tok, idx) => tok === expectedTokens[idx]);
+      }
+      return events.includes(obj.targetCheck) || cmdTokens[0] === obj.targetCheck;
+    };
+
+    const newlyCompleted: string[] = [];
+    const matchingObjective = level.objectives.find(
+      obj => !completedObjs.includes(obj.id) && matchesObjective(obj)
+    );
+    if (matchingObjective) {
+      newlyCompleted.push(matchingObjective.id);
+    }
 
     if (newlyCompleted.length > 0) {
       const updated = [...completedObjs, ...newlyCompleted];
       setCompletedObjs(updated);
 
-      const completedNames = newlyCompleted
-        .map(id => level.objectives.find(o => o.id === id)?.description)
-        .filter(Boolean) as string[];
+      const finishedObj = newlyCompleted
+        .map(id => level.objectives.find(o => o.id === id))
+        .filter(Boolean)[0];
+
+      const didSummary =
+        conciseSummary(finishedObj?.followUpDone) ||
+        conciseSummary(finishedObj?.instruction) ||
+        'Command executed';
+      const didCommand = finishedObj?.commandToType || cmd.trim();
 
       if (updated.length >= level.objectives.length) {
         if (!levelFinished) {
@@ -215,19 +307,22 @@ export const ChallengeView: React.FC<ChallengeViewProps> = ({
           clearTimeout(taskPopupTimerRef.current);
         }
         const nextLevel = allLevelsList.find(l => l.levelNumber === level.levelNumber + 1);
-        const firstNextTask = nextLevel?.objectives?.[0]?.instruction || nextLevel?.objectives?.[0]?.description;
-        const nextBrief = nextLevel
-          ? `Mission ${nextLevel.levelNumber}: ${nextLevel.title}${firstNextTask ? ` (${firstNextTask})` : ''}`
-          : 'All 12 missions completed! Open the Mission Map or keep exploring.';
+        const firstNextObj = nextLevel?.objectives?.[0];
+        const nextSummary = nextLevel
+          ? conciseSummary(firstNextObj?.instruction || firstNextObj?.description) || `Start Mission ${nextLevel.levelNumber}: ${nextLevel.title}`
+          : 'All 12 missions complete!';
 
-        setTaskPopup({
-          open: true,
-          title: `Mission ${level.levelNumber} Complete!`,
-          description: nextBrief,
-          completedTaskName: `All tasks finished (+${level.xpReward} XP)`,
-          nextCommand: nextLevel?.objectives?.[0]?.commandToType,
-          isMissionComplete: true
-        });
+        taskPopupTimerRef.current = setTimeout(() => {
+          setTaskPopup({
+            open: true,
+            title: `Mission ${level.levelNumber} Complete! +${level.xpReward} XP`,
+            didCommand,
+            didSummary,
+            nextCommand: firstNextObj?.commandToType,
+            nextSummary,
+            isMissionComplete: true
+          });
+        }, 1600);
       } else {
         // Minimalist confetti burst after every successful question
         confetti({
@@ -241,24 +336,22 @@ export const ChallengeView: React.FC<ChallengeViewProps> = ({
         });
         playCommandSuccessSound();
 
-        const finishedObj = newlyCompleted
-          .map(id => level.objectives.find(o => o.id === id))
-          .filter(Boolean)[0];
-
         const nextObj = level.objectives.find(o => !updated.includes(o.id));
         if (nextObj) {
           if (taskPopupTimerRef.current) {
             clearTimeout(taskPopupTimerRef.current);
           }
-          setTaskPopup({
-            open: true,
-            title: 'Great Job! Step Complete',
-            description: nextObj.instruction || nextObj.description,
-            completedTaskName: finishedObj?.followUpDone || finishedObj?.instruction || completedNames[0] || 'Question answered!',
-            nextCommand: nextObj.commandToType,
-            hint: nextObj.why,
-            isMissionComplete: false
-          });
+          taskPopupTimerRef.current = setTimeout(() => {
+            setTaskPopup({
+              open: true,
+              title: 'Step Complete',
+              didCommand,
+              didSummary,
+              nextCommand: nextObj.commandToType,
+              nextSummary: conciseSummary(nextObj.instruction || nextObj.description),
+              isMissionComplete: false
+            });
+          }, 1600);
         }
       }
     }
@@ -554,10 +647,10 @@ export const ChallengeView: React.FC<ChallengeViewProps> = ({
                 if (nextPending) {
                   setTaskPopup({
                     open: true,
-                    title: '🎯 Current Goal:',
-                    description: nextPending.instruction || nextPending.description,
+                    title: 'Current Goal',
+                    didSummary: '',
                     nextCommand: nextPending.commandToType,
-                    hint: nextPending.why || nextPending.hint,
+                    nextSummary: conciseSummary(nextPending.instruction || nextPending.description),
                     isMissionComplete: false
                   });
                 }
@@ -601,82 +694,80 @@ export const ChallengeView: React.FC<ChallengeViewProps> = ({
         </div>
       )}
 
-      {/* Minimalist Celebration Popup with Next Button (clears terminal & states next task briefly) */}
+      {/* Concise Celebration Popup (delayed so learner sees terminal output first) */}
       <AnimatePresence>
         {taskPopup?.open && (
           <motion.div
-            initial={{ opacity: 0, y: -16, scale: 0.96 }}
+            initial={{ opacity: 0, y: -14, scale: 0.97 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: -16, scale: 0.96 }}
-            transition={{ duration: 0.18 }}
-            className={`fixed top-16 sm:top-20 left-1/2 -translate-x-1/2 z-50 w-[92%] max-w-md rounded-2xl shadow-xl p-3.5 sm:p-4 font-['Nunito',sans-serif] border ${
+            exit={{ opacity: 0, y: -14, scale: 0.97 }}
+            transition={{ duration: 0.16 }}
+            className={`fixed top-16 sm:top-20 left-1/2 -translate-x-1/2 z-50 w-[92%] max-w-md rounded-2xl shadow-xl p-3.5 font-['Nunito',sans-serif] border ${
               taskPopup.isMissionComplete
                 ? 'bg-white/95 backdrop-blur-md border-emerald-300 shadow-emerald-500/15'
                 : 'bg-white/95 backdrop-blur-md border-slate-200 shadow-slate-900/10'
             }`}
           >
-            <div className="flex items-start gap-3">
-              <div className={`w-10 h-10 rounded-xl flex items-center justify-center text-xl shrink-0 border ${
-                taskPopup.isMissionComplete
-                  ? 'bg-emerald-50 border-emerald-200'
-                  : 'bg-amber-50 border-amber-200'
-              }`}>
-                🎉
-              </div>
-
-              <div className="flex-1 min-w-0 space-y-2">
-                <div className="flex items-center justify-between gap-2">
+            <div className="space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <CheckCircle2 className={`w-4 h-4 shrink-0 ${
+                    taskPopup.isMissionComplete ? 'text-emerald-600' : 'text-blue-600'
+                  }`} />
                   <span className={`text-xs font-black uppercase tracking-wider ${
                     taskPopup.isMissionComplete ? 'text-emerald-700' : 'text-slate-800'
                   }`}>
                     {taskPopup.title}
                   </span>
-                  <button
-                    type="button"
-                    onClick={dismissPopup}
-                    className="p-1 hover:bg-slate-100 rounded-lg text-slate-400 hover:text-slate-700 cursor-pointer transition-colors"
-                    title="Dismiss (keep typing)"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
                 </div>
-
-                {taskPopup.completedTaskName && (
-                  <p className="text-[11px] font-bold text-emerald-700 flex items-center gap-1.5 leading-snug">
-                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                    <span className="truncate">{taskPopup.completedTaskName}</span>
-                  </p>
-                )}
-
-                <div className="bg-slate-50 rounded-xl px-3 py-2 border border-slate-200/80 space-y-0.5">
-                  <div className="text-[10px] font-black uppercase tracking-wider text-blue-600">
-                    {taskPopup.isMissionComplete ? 'Up Next:' : 'Next Task:'}
-                  </div>
-                  <div className="text-xs sm:text-sm font-bold text-slate-900 leading-snug">
-                    {taskPopup.description}
-                  </div>
-                  {taskPopup.nextCommand && (
-                    <div className="text-[11px] font-mono text-slate-500 pt-0.5">
-                      Command: <code className="text-slate-900 font-bold bg-white px-1.5 py-0.5 rounded border border-slate-200">{taskPopup.nextCommand}</code>
-                    </div>
-                  )}
-                </div>
-
-                <div className="flex items-center justify-end gap-2 pt-0.5">
-                  <button
-                    type="button"
-                    onClick={handleNextFromPopup}
-                    className={`w-full py-2 px-3.5 rounded-xl font-black text-xs uppercase tracking-wider shadow-xs cursor-pointer transition-all flex items-center justify-center gap-1.5 active:scale-98 ${
-                      taskPopup.isMissionComplete
-                        ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
-                        : 'bg-[#4285F4] hover:bg-blue-600 text-white'
-                    }`}
-                  >
-                    <span>{taskPopup.isMissionComplete ? 'Next Mission & Clear Terminal' : 'Next & Clear Terminal'}</span>
-                    <ArrowRight className="w-3.5 h-3.5" />
-                  </button>
-                </div>
+                <button
+                  type="button"
+                  onClick={dismissPopup}
+                  className="p-1 hover:bg-slate-100 rounded-lg text-slate-400 hover:text-slate-700 cursor-pointer transition-colors"
+                  title="Dismiss"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
               </div>
+
+              {taskPopup.didSummary && (
+                <div className="bg-emerald-50/80 border border-emerald-200/80 rounded-xl px-3 py-2 text-xs text-emerald-950">
+                  <span className="font-black uppercase text-[10px] tracking-wider text-emerald-700 mr-1.5">
+                    Ran:
+                  </span>
+                  {taskPopup.didCommand && (
+                    <code className="font-mono font-bold bg-white px-1.5 py-0.5 rounded border border-emerald-200 text-emerald-900 mr-1.5">
+                      {taskPopup.didCommand}
+                    </code>
+                  )}
+                  <span className="font-bold">{taskPopup.didSummary}</span>
+                </div>
+              )}
+
+              <div className="bg-slate-50 border border-slate-200/80 rounded-xl px-3 py-2 text-xs text-slate-900">
+                <span className="font-black uppercase text-[10px] tracking-wider text-blue-600 mr-1.5">
+                  Next:
+                </span>
+                {taskPopup.nextCommand && (
+                  <code className="font-mono font-bold bg-white px-1.5 py-0.5 rounded border border-slate-200 text-slate-900 mr-1.5">
+                    {taskPopup.nextCommand}
+                  </code>
+                )}
+                <span className="font-bold text-slate-700">{taskPopup.nextSummary}</span>
+              </div>
+
+              <button
+                type="button"
+                onClick={handleNextFromPopup}
+                className={`w-full py-2 px-3.5 rounded-xl font-black text-xs uppercase tracking-wider shadow-xs cursor-pointer transition-all flex items-center justify-center gap-1.5 active:scale-98 ${
+                  taskPopup.isMissionComplete
+                    ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                    : 'bg-[#4285F4] hover:bg-blue-600 text-white'
+                }`}
+              >
+                <span>{taskPopup.isMissionComplete ? 'Next Mission & Clear' : 'Next & Clear'}</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
             </div>
           </motion.div>
         )}
@@ -833,6 +924,59 @@ export const ChallengeView: React.FC<ChallengeViewProps> = ({
                 </div>
               )}
 
+              {/* Early Levels (1-5) Interactive Key Bindings Reference */}
+              {level.levelNumber <= 5 && (
+                <div className="rounded-2xl border border-amber-200 bg-amber-50/60 p-3.5 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <div className="flex items-center gap-2">
+                      <Keyboard className="w-4 h-4 text-amber-700 shrink-0" />
+                      <div>
+                        <h4 className="text-xs sm:text-sm font-black text-slate-900 font-['Fredoka',sans-serif] uppercase">
+                          Early Level Superpower: 33 Bash Key Bindings
+                        </h4>
+                        <p className="text-[11px] text-slate-600 font-medium">
+                          Try these right inside the terminal above, or type <code className="font-mono font-bold text-slate-900">shortcuts</code>!
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    {KEY_BINDING_CATEGORIES.map((cat) => (
+                      <button
+                        key={cat.id}
+                        type="button"
+                        onClick={() => setKeyBindCategory(cat.id)}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-colors cursor-pointer ${
+                          keyBindCategory === cat.id
+                            ? 'bg-slate-900 text-white border-slate-900'
+                            : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
+                        }`}
+                      >
+                        {cat.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-1.5 max-h-60 overflow-y-auto pr-1">
+                    {BASH_KEY_BINDINGS.filter(b => keyBindCategory === 'all' || b.category === keyBindCategory).map((kb) => (
+                      <div
+                        key={kb.id}
+                        className="px-2.5 py-2 rounded-xl bg-white border border-amber-200/80 flex items-center justify-between gap-2"
+                        title={kb.kidTip}
+                      >
+                        <kbd className="px-2 py-0.5 rounded bg-slate-900 text-amber-300 font-mono text-[11px] font-bold shrink-0">
+                          {kb.shortcut}
+                        </kbd>
+                        <span className="text-[11px] font-bold text-slate-700 text-right leading-tight">
+                          {kb.description}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               {/* Tux Hint Callout & Embedded Video Button */}
               <div className="bg-blue-50/70 border border-blue-200/80 rounded-xl p-2.5 text-xs text-blue-900 space-y-2">
                 <div className="flex items-start justify-between gap-2 flex-wrap">
@@ -921,46 +1065,107 @@ export const ChallengeView: React.FC<ChallengeViewProps> = ({
             className="overflow-hidden"
           >
             <div className="bg-white rounded-2xl border border-blue-200 p-4 shadow-sm space-y-3">
-              <div className="flex items-center justify-between pb-2 border-b border-slate-100">
+              <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-100 flex-wrap">
                 <div className="flex items-center gap-2">
                   <span className="text-lg">📋</span>
                   <h4 className="text-xs sm:text-sm font-black text-slate-900 uppercase font-['Fredoka',sans-serif]">
-                    Jumbo Linux Kid's Command Cheatsheet
+                    Jumbo Linux Kid's Cheatsheet
                   </h4>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setIsCheatsheetOpen(false)}
-                  className="p-1 hover:bg-slate-100 rounded-lg text-slate-400 hover:text-slate-700 cursor-pointer"
-                >
-                  <X className="w-4 h-4" />
-                </button>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setCheatsheetTab('commands')}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border cursor-pointer transition-colors ${
+                      cheatsheetTab === 'commands'
+                        ? 'bg-blue-600 text-white border-blue-600'
+                        : 'bg-slate-100 text-slate-700 border-slate-200 hover:bg-slate-200'
+                    }`}
+                  >
+                    Shell Commands
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCheatsheetTab('keybindings')}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border cursor-pointer transition-colors ${
+                      cheatsheetTab === 'keybindings'
+                        ? 'bg-blue-600 text-white border-blue-600'
+                        : 'bg-slate-100 text-slate-700 border-slate-200 hover:bg-slate-200'
+                    }`}
+                  >
+                    ⌨️ 33 Key Bindings
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setIsCheatsheetOpen(false)}
+                    className="p-1 hover:bg-slate-100 rounded-lg text-slate-400 hover:text-slate-700 cursor-pointer ml-1"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2 text-xs">
-                {[
-                  { cmd: 'pwd', desc: 'Print working directory (Where am I?)' },
-                  { cmd: 'ls', desc: 'List files and folders in directory' },
-                  { cmd: 'cd <folder>', desc: 'Change folder (cd .. goes back)' },
-                  { cmd: 'cat <file>', desc: 'Read and display file contents' },
-                  { cmd: 'touch <file>', desc: 'Create a new blank file' },
-                  { cmd: 'mkdir <dir>', desc: 'Make a new folder' },
-                  { cmd: 'whoami', desc: 'Display your user identity' },
-                  { cmd: 'grep <word> <f>', desc: 'Search for words in files' },
-                  { cmd: 'cowsay <msg>', desc: 'Talking animal terminal spell!' },
-                  { cmd: 'chmod +x <f>', desc: 'Unlock permissions to run script' },
-                  { cmd: 'ps aux', desc: 'List active running processes' },
-                  { cmd: 'clear', desc: 'Clear the terminal screen (Ctrl+L)' }
-                ].map((item, idx) => (
-                  <div key={idx} className="p-2 rounded-xl bg-slate-50 border border-slate-200/80 flex flex-col justify-between">
-                    <span className="font-mono font-black text-blue-600">{item.cmd}</span>
-                    <span className="text-[11px] text-slate-600 font-medium">{item.desc}</span>
+              {cheatsheetTab === 'commands' ? (
+                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2 text-xs">
+                  {[
+                    { cmd: 'pwd', desc: 'Print working directory (Where am I?)' },
+                    { cmd: 'ls', desc: 'List files and folders in directory' },
+                    { cmd: 'cd <folder>', desc: 'Change folder (cd .. goes back)' },
+                    { cmd: 'cat <file>', desc: 'Read and display file contents' },
+                    { cmd: 'touch <file>', desc: 'Create a new blank file' },
+                    { cmd: 'mkdir <dir>', desc: 'Make a new folder' },
+                    { cmd: 'whoami', desc: 'Display your user identity' },
+                    { cmd: 'grep <word> <f>', desc: 'Search for words in files' },
+                    { cmd: 'type <cmd>', desc: 'Check if a command is a Bash builtin' },
+                    { cmd: 'chmod +x <f>', desc: 'Unlock permissions to run script' },
+                    { cmd: 'ps aux', desc: 'List active running processes' },
+                    { cmd: 'shortcuts', desc: 'List all 33 Bash key bindings' }
+                  ].map((item, idx) => (
+                    <div key={idx} className="p-2 rounded-xl bg-slate-50 border border-slate-200/80 flex flex-col justify-between">
+                      <span className="font-mono font-black text-blue-600">{item.cmd}</span>
+                      <span className="text-[11px] text-slate-600 font-medium">{item.desc}</span>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="space-y-2.5">
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    {KEY_BINDING_CATEGORIES.map((cat) => (
+                      <button
+                        key={cat.id}
+                        type="button"
+                        onClick={() => setKeyBindCategory(cat.id)}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border cursor-pointer transition-colors ${
+                          keyBindCategory === cat.id
+                            ? 'bg-slate-900 text-white border-slate-900'
+                            : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                        }`}
+                      >
+                        {cat.label}
+                      </button>
+                    ))}
                   </div>
-                ))}
-              </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 text-xs max-h-72 overflow-y-auto pr-1">
+                    {BASH_KEY_BINDINGS.filter(b => keyBindCategory === 'all' || b.category === keyBindCategory).map((kb) => (
+                      <div key={kb.id} className="p-2.5 rounded-xl bg-slate-50 border border-slate-200/80 flex flex-col justify-between gap-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <kbd className="px-2 py-0.5 rounded bg-slate-900 text-amber-300 font-mono text-[11px] font-bold">
+                            {kb.shortcut}
+                          </kbd>
+                          <span className="text-[10px] font-bold uppercase text-slate-400">
+                            {kb.category}
+                          </span>
+                        </div>
+                        <span className="text-[11px] text-slate-800 font-bold">{kb.description}</span>
+                        <span className="text-[10px] text-slate-500">{kb.kidTip}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
 
               <div className="flex items-center justify-between text-[11px] text-slate-500 pt-1 border-t border-slate-100">
-                <span>💡 You can also type <code>help</code> or <code>cheatsheet</code> inside the terminal!</span>
+                <span>💡 You can also type <code>help</code>, <code>shortcuts</code>, or <code>cheatsheet</code> inside the terminal!</span>
                 <button
                   type="button"
                   onClick={() => setIsCheatsheetOpen(false)}
